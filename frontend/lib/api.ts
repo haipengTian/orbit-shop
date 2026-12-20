@@ -1,0 +1,149 @@
+export interface ApiEnvelope<T> {
+  code: number;
+  msg: string;
+  data: T;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: number;
+
+  constructor(message: string, status: number, code: number) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const res = await fetch(path, {
+    ...options,
+    headers,
+    credentials: "include",
+    cache: "no-store",
+  });
+
+  let json: ApiEnvelope<T> | null = null;
+  try {
+    json = (await res.json()) as ApiEnvelope<T>;
+  } catch {
+    throw new ApiError(`请求失败 (HTTP ${res.status})`, res.status, res.status);
+  }
+
+  if (!res.ok || !json || json.code !== 0) {
+    throw new ApiError(
+      json?.msg || `请求失败 (HTTP ${res.status})`,
+      res.status,
+      json?.code ?? res.status
+    );
+  }
+
+  return json.data;
+}
+
+export interface Product {
+  id: number;
+  slug: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  badge_text: string;
+  accent_color: string;
+  plan_badge: string;
+  service_code: string;
+  plan_type: string;
+  payment_region: string;
+  seat_configuration: string;
+  price_cny: string;
+  original_price_cny: string;
+  card_mode: string;
+  orbit_product_code: string;
+  initial_card_amount: string;
+  single_use_card: boolean;
+  max_service_fee: string;
+  stock_mode: string;
+  cdk_prefix: string;
+  sold_count: number;
+  stock?: number;
+  available_stock?: number;
+  detail_markdown: string;
+  notice_markdown: string;
+  support_markdown: string;
+  show_in_redeem: boolean;
+  enabled: boolean;
+  sort_order: number;
+}
+
+export interface ShopOrder {
+  id: number;
+  order_no: string;
+  product_id: number;
+  product_title: string;
+  quantity: number;
+  unit_price: string;
+  total_amount: string;
+  buyer_email: string;
+  payment_provider: string;
+  payment_channel: string;
+  gateway_trade_no: string;
+  status: string;
+  pay_url?: string;
+  qr_code?: string;
+  paid_at?: string | null;
+  delivered_at?: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface RedemptionOrder {
+  id: number;
+  client_order_no: string;
+  idempotency_key: string;
+  cdk_code: string;
+  product_id: number;
+  product_title: string;
+  service_code: string;
+  plan_type: string;
+  payment_region: string;
+  orbit_card_id: number;
+  orbit_task_no: string;
+  target_email: string;
+  status: string;
+  upstream_status: string;
+  task_status: string;
+  stage: string;
+  subscription_succeeded: boolean | null;
+  subscription_cancelled: boolean | null;
+  service_fee: string;
+  fee_status: string;
+  billing_policy: string;
+  payment_amount: string;
+  payment_currency: string;
+  submission_outcome: string;
+  error_code: string;
+  error_message: string;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CaptchaChallenge {
+  id: string;
+  status: "pending" | "submitted" | string;
+  url: string | null;
+  expires_at: string;
+}
+
+export interface RedeemStatusResponse {
+  order: RedemptionOrder;
+  captcha?: CaptchaChallenge | null;
+  retry_in_seconds?: number;
+}

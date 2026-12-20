@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: orbit_shop
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orbit_shop"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_ADDR: ":8080"
+      APP_ENV: production
+      APP_BASE_URL: ${APP_BASE_URL:-https://shop.example.com}
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-https://shop.example.com}
+      COOKIE_SECURE: "true"
+      CORS_ALLOWED_ORIGINS: ${APP_BASE_URL:-https://shop.example.com}
+      DB_DRIVER: postgres
+      DB_DSN: "host=postgres user=postgres password=${POSTGRES_PASSWORD:-change_me_strong_password} dbname=orbit_shop port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+      APP_MASTER_KEY: ${APP_MASTER_KEY:?APP_MASTER_KEY is required}
+      ADMIN_INIT_USERNAME: ${ADMIN_INIT_USERNAME:-admin}
+      ADMIN_INIT_PASSWORD: ${ADMIN_INIT_PASSWORD:-Admin@123456}
+      ORBITCARD_BASE_URL: ${ORBITCARD_BASE_URL:-https://orbitcard.cc}
+      ORBITCARD_API_KEY: ${ORBITCARD_API_KEY:-}
+      ORBITCARD_API_SECRET: ${ORBITCARD_API_SECRET:-}
+      SUBSCRIPTION_MAX_CONCURRENCY: "5"
+    expose:
+      - "8080"
+
+  frontend:
+    build:
+      context: ../frontend
+      args:
+        BACKEND_INTERNAL_URL: http://backend:8080
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8080
+    ports:
+      - "3012:3012"
+
+volumes:
+  pg_data:

@@ -1,0 +1,10 @@
+.env
+.env.*
+data/
+bin/
+*.db
+*.db-shm
+*.db-wal
+*.exe
+*.log
+.DS_Store

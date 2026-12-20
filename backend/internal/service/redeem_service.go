@@ -1,0 +1,761 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"orbit-shop/backend/internal/config"
+	"orbit-shop/backend/internal/crypto"
+	"orbit-shop/backend/internal/model"
+	"orbit-shop/backend/internal/orbitcard"
+)
+
+var (
+	ErrCDKInvalid       = errors.New("卡密不存在或格式错误")
+	ErrCDKUnavailable   = errors.New("卡密已被使用、正在处理中或已作废")
+	ErrProductMismatch  = errors.New("所选充值产品与该卡密不匹配")
+	ErrSessionInvalid   = errors.New("Session 格式无效，请粘贴完整的 ChatGPT Session JSON 或 Grok SSO")
+	ErrNoAvailableCard  = errors.New("当前暂无可用支付卡，请联系管理员补卡或配置自动开卡参数")
+	ErrConcurrencyLimit = errors.New("当前充值队列较忙，请 10 秒后重试")
+)
+
+type RedeemService struct {
+	db    *gorm.DB
+	cfg   *config.Config
+	orbit *orbitcard.Client
+	sem   chan struct{}
+}
+
+func NewRedeemService(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client) *RedeemService {
+	maxConc := cfg.SubscriptionMaxConcurrency
+	if maxConc < 1 {
+		maxConc = 5
+	}
+	return &RedeemService{
+		db:    db,
+		cfg:   cfg,
+		orbit: orbit,
+		sem:   make(chan struct{}, maxConc),
+	}
+}
+
+type SubmitRedeemInput struct {
+	ProductID   uint            `json:"product_id,omitempty"`
+	PlanType    string          `json:"plan_type,omitempty"`
+	CDKCode     string          `json:"cdk_code"`
+	SessionJSON json.RawMessage `json:"session_json"`
+}
+
+type RedeemStatusDTO struct {
+	Order   *model.RedemptionOrder         `json:"order"`
+	Captcha *orbitcard.SubscriptionCaptcha `json:"captcha,omitempty"` // ephemeral, NEVER stored in DB
+	RetryIn int                            `json:"retry_in_seconds,omitempty"`
+}
+
+// SubmitRedemption validates CDK + session, allocates a card (pool or createCard), and submits to Orbitcard.
+// SECURITY: SessionJSON is held in memory only for the outbound call and is NEVER persisted to DB or logged.
+func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInput, clientIP string) (*RedeemStatusDTO, error) {
+	code := strings.ToUpper(strings.TrimSpace(in.CDKCode))
+	if len(code) < 8 || len(code) > 64 {
+		return nil, ErrCDKInvalid
+	}
+	if len(in.SessionJSON) == 0 || len(in.SessionJSON) > 64*1024 {
+		return nil, ErrSessionInvalid
+	}
+	if !s.orbit.IsConfigured() {
+		return nil, errors.New("上游 Orbitcard API 尚未配置，请联系管理员在服务端配置密钥")
+	}
+
+	// Step 1: Atomically lock CDK and persist RedemptionOrder BEFORE any external API call
+	clientOrderNo := crypto.GenerateOrderNo("SUB")
+	idemKey := "redeem-" + clientOrderNo
+	now := time.Now().UTC()
+	activeUntil := now.Add(15 * time.Minute)
+
+	var (
+		cdk     model.CDKCode
+		product model.Product
+		order   model.RedemptionOrder
+	)
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Where("code = ?", code)
+		if s.cfg.DBDriver == "postgres" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := q.First(&cdk).Error; err != nil {
+			return ErrCDKInvalid
+		}
+		if cdk.Status != "available" {
+			return ErrCDKUnavailable
+		}
+		if cdk.ExpiresAt != nil && cdk.ExpiresAt.Before(now) {
+			return errors.New("该卡密已过期")
+		}
+		if err := tx.First(&product, cdk.ProductID).Error; err != nil {
+			return ErrProductNotFound
+		}
+		if in.ProductID != 0 && in.ProductID != product.ID {
+			return ErrProductMismatch
+		}
+		if strings.TrimSpace(in.PlanType) != "" && in.PlanType != product.PlanType {
+			return ErrProductMismatch
+		}
+
+		// Validate session shape based on service_code
+		targetEmail, valErr := validateAndExtractSession(product.ServiceCode, in.SessionJSON)
+		if valErr != nil {
+			return valErr
+		}
+
+		order = model.RedemptionOrder{
+			ClientOrderNo:     clientOrderNo,
+			IdempotencyKey:    idemKey,
+			CDKCodeID:         cdk.ID,
+			CDKCodeText:       cdk.Code,
+			ProductID:         product.ID,
+			ProductTitle:      product.Title,
+			ServiceCode:       product.ServiceCode,
+			PlanType:          product.PlanType,
+			PaymentRegion:     product.PaymentRegion,
+			SeatConfiguration: product.SeatConfiguration,
+			TargetEmail:       targetEmail,
+			Status:            "allocating_card",
+			ClientIP:          clientIP,
+			ActiveUntil:       activeUntil,
+		}
+		if err := tx.Create(&order).Error; err != nil {
+			return err
+		}
+		return tx.Model(&cdk).Updates(map[string]any{
+			"status":              "redeeming",
+			"redemption_order_id": order.ID,
+		}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Step 2: Acquire subscription concurrency slot (respect Orbitcard default limit of 5)
+	select {
+	case s.sem <- struct{}{}:
+		defer func() { <-s.sem }()
+	case <-time.After(3 * time.Second):
+		s.rejectAndReleaseCDK(ctx, &order, 0, "LOCAL_CONCURRENCY_LIMIT", ErrConcurrencyLimit.Error())
+		return nil, ErrConcurrencyLimit
+	case <-ctx.Done():
+		s.rejectAndReleaseCDK(ctx, &order, 0, "REQUEST_CANCELLED", "请求已取消")
+		return nil, ctx.Err()
+	}
+
+	// Step 3: Allocate card_id (pool_only | pool_or_create | create_only)
+	cardID, openOrderNo, cardErr := s.allocateCard(ctx, &product, order.ClientOrderNo)
+	if cardErr != nil {
+		s.rejectAndReleaseCDK(ctx, &order, 0, "CARD_ALLOCATION_FAILED", cardErr.Error())
+		return nil, cardErr
+	}
+
+	_ = s.db.WithContext(ctx).Model(&order).Updates(map[string]any{
+		"orbit_card_id":      cardID,
+		"card_open_order_no": openOrderNo,
+		"status":             "processing",
+	}).Error
+	order.OrbitCardID = cardID
+	order.CardOpenOrderNo = openOrderNo
+
+	// Step 4: Submit subscription request to Orbitcard
+	subReq := orbitcard.CreateSubscriptionRequest{
+		ClientOrderNo:     order.ClientOrderNo,
+		PlanType:          product.PlanType,
+		PaymentRegion:     product.PaymentRegion,
+		SeatConfiguration: product.SeatConfiguration,
+		CardID:            cardID,
+		SessionJSON:       in.SessionJSON,
+		Authorized:        true,
+		MaxServiceFee:     product.MaxServiceFee,
+	}
+	if product.ServiceCode == "grok" {
+		subReq.ServiceCode = "grok"
+	}
+
+	rawBody, err := json.Marshal(subReq)
+	if err != nil {
+		s.rejectAndReleaseCDK(ctx, &order, cardID, "MARSHAL_ERROR", "构造订阅请求失败")
+		return nil, errors.New("构造订阅请求失败")
+	}
+
+	_, summary, reqErr, subErr := s.orbit.CreateSubscriptionRaw(ctx, rawBody, order.IdempotencyKey)
+
+	if subErr == nil && summary != nil {
+		nextPoll := time.Now().UTC().Add(3 * time.Second)
+		updates := map[string]any{
+			"orbit_task_no":          summary.TaskNo,
+			"service_fee":            summary.ServiceFee,
+			"fee_status":             summary.FeeStatus,
+			"billing_policy":         summary.BillingPolicy,
+			"upstream_status":        summary.UpstreamStatus,
+			"task_status":            summary.Status,
+			"stage":                  summary.Stage,
+			"subscription_succeeded": summary.SubscriptionSucceeded,
+			"subscription_cancelled": summary.SubscriptionCancelled,
+			"submission_outcome":     "accepted",
+			"status":                 "processing",
+			"next_poll_at":           &nextPoll,
+		}
+		if summary.Stage == "awaiting_captcha" {
+			updates["status"] = "awaiting_captcha"
+		}
+		_ = s.db.WithContext(ctx).Model(&order).Updates(updates).Error
+		_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+
+		// Handle rare immediate terminal response
+		if summary.SubscriptionSucceeded != nil {
+			if *summary.SubscriptionSucceeded {
+				s.finalizeSucceeded(ctx, &order)
+			} else {
+				s.finalizeFailed(ctx, &order, summary.ErrorCode, "上游确认订阅失败", true)
+			}
+			_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+		}
+		return &RedeemStatusDTO{Order: &order, RetryIn: 3}, nil
+	}
+
+	// Evaluate error per Orbitcard Subscription API V1 safety rules
+	var apiErr *orbitcard.APIError
+	isRejected := false
+	errCode := "UPSTREAM_ERROR"
+	errMsg := "订阅提交结果待确认，系统正在自动对账"
+
+	if reqErr != nil && reqErr.SubmissionOutcome == "rejected" {
+		isRejected = true
+		if reqErr.Code != "" {
+			errCode = reqErr.Code
+		}
+		if reqErr.Message != "" {
+			errMsg = reqErr.Message
+		}
+	}
+	if errors.As(subErr, &apiErr) {
+		errCode = fmt.Sprintf("%d", apiErr.Code)
+		if apiErr.Message != "" {
+			errMsg = apiErr.Message
+		}
+		// Pre-submission rejections that never freeze/submit upstream
+		switch apiErr.Code {
+		case 59001, 59002, 59004, 59005, 59007, 59008, 59013, 59015, 59016, 59027, 30002:
+			isRejected = true
+		}
+		if apiErr.Code == 59005 && reqErr != nil {
+			// Mark card appropriately in pool if frozen or deleting
+			if reqErr.Code == "relay_card_risk_frozen" || reqErr.Code == "relay_card_inactive" {
+				_ = s.db.WithContext(ctx).Model(&model.CardPoolItem{}).
+					Where("orbit_card_id = ?", cardID).
+					Updates(map[string]any{"status": "frozen", "locked_by_order_no": ""}).Error
+			} else if reqErr.Code == "relay_card_delete_pending" {
+				_ = s.db.WithContext(ctx).Model(&model.CardPoolItem{}).
+					Where("orbit_card_id = ?", cardID).
+					Updates(map[string]any{"status": "deleted", "locked_by_order_no": ""}).Error
+			}
+		}
+	}
+
+	if isRejected {
+		s.rejectAndReleaseCDK(ctx, &order, cardID, errCode, mapFriendlyErrorMessage(errCode, errMsg))
+		_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+		return &RedeemStatusDTO{Order: &order}, nil
+	}
+
+	// Unknown outcome / timeout / 59018: NEVER release CDK or create a second order!
+	// Persist task_no if returned and keep CDK locked while worker reconciles.
+	nextPoll := time.Now().UTC().Add(5 * time.Second)
+	updates := map[string]any{
+		"status":             "reconciling",
+		"submission_outcome": "unknown",
+		"error_code":         errCode,
+		"error_message":      "上游响应超时或待确认，系统正在自动核对订单状态，请勿重复提交",
+		"next_poll_at":       &nextPoll,
+	}
+	if summary != nil && summary.TaskNo != "" {
+		updates["orbit_task_no"] = summary.TaskNo
+	}
+	_ = s.db.WithContext(ctx).Model(&order).Updates(updates).Error
+	_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+	return &RedeemStatusDTO{Order: &order, RetryIn: 5}, nil
+}
+
+// PollRedemption queries Orbitcard getSubscription for an active order and returns live ephemeral captcha data.
+func (s *RedeemService) PollRedemption(ctx context.Context, clientOrderNo string) (*RedeemStatusDTO, error) {
+	var order model.RedemptionOrder
+	if err := s.db.WithContext(ctx).Where("client_order_no = ?", strings.TrimSpace(clientOrderNo)).First(&order).Error; err != nil {
+		return nil, errors.New("未找到该兑换订单")
+	}
+
+	if order.Status == "succeeded" || order.Status == "failed" {
+		return &RedeemStatusDTO{Order: &order}, nil
+	}
+
+	if !s.orbit.IsConfigured() {
+		return &RedeemStatusDTO{Order: &order, RetryIn: 5}, nil
+	}
+
+	req := orbitcard.GetSubscriptionRequest{}
+	if order.OrbitTaskNo != "" {
+		req.TaskNo = order.OrbitTaskNo
+	} else {
+		req.ClientOrderNo = order.ClientOrderNo
+	}
+
+	detail, apiResp, err := s.orbit.GetSubscription(ctx, req)
+	retryIn := 5
+	if apiResp != nil && apiResp.RetryAfterSeconds > retryIn {
+		retryIn = apiResp.RetryAfterSeconds
+	}
+	if detail != nil && detail.RequestError != nil && detail.RequestError.RetryAfterSeconds > retryIn {
+		retryIn = detail.RequestError.RetryAfterSeconds
+	}
+
+	if err != nil {
+		var apiErr *orbitcard.APIError
+		if errors.As(err, &apiErr) && (apiErr.HTTPStatus == 404 || apiErr.Code == 59009) && order.SubmissionOutcome == "unknown" {
+			// Confirmed order does not exist upstream when submission outcome was unknown
+			s.finalizeFailed(ctx, &order, "59009", "上游未查到该订单，已自动释放卡密供您重试", true)
+			_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+			return &RedeemStatusDTO{Order: &order}, nil
+		}
+		// Transient query error or relay_query_busy: keep current state, ask caller to back off
+		nextPoll := time.Now().UTC().Add(time.Duration(retryIn) * time.Second)
+		_ = s.db.WithContext(ctx).Model(&order).Update("next_poll_at", &nextPoll).Error
+		return &RedeemStatusDTO{Order: &order, RetryIn: retryIn}, nil
+	}
+
+	if detail == nil {
+		return &RedeemStatusDTO{Order: &order, RetryIn: retryIn}, nil
+	}
+
+	updates := map[string]any{
+		"upstream_status":        detail.EffectiveUpstreamStatus(),
+		"task_status":            detail.TaskStatus,
+		"stage":                  detail.Stage,
+		"subscription_succeeded": detail.SubscriptionSucceeded,
+		"subscription_cancelled": detail.SubscriptionCancelled,
+		"service_fee":            detail.ServiceFee,
+		"fee_status":             detail.FeeStatus,
+		"billing_policy":         detail.BillingPolicy,
+		"poll_attempts":          order.PollAttempts + 1,
+	}
+	if detail.TaskNo != "" {
+		updates["orbit_task_no"] = detail.TaskNo
+	}
+	if detail.TargetEmail != "" {
+		updates["target_email"] = detail.TargetEmail
+	}
+	if detail.PaymentRegion != "" {
+		updates["payment_region"] = detail.PaymentRegion
+	}
+	if detail.Payment != nil {
+		updates["payment_amount"] = fmt.Sprintf("%.2f", detail.Payment.Amount)
+		updates["payment_currency"] = detail.Payment.Currency
+	}
+	if detail.FailureCode != "" {
+		updates["error_code"] = detail.FailureCode
+	}
+	if detail.FailureMessage != "" {
+		updates["error_message"] = detail.FailureMessage
+	}
+
+	// Determine terminal vs in-progress strictly by upstream status / subscription_succeeded
+	upStatus := detail.EffectiveUpstreamStatus()
+	if (detail.SubscriptionSucceeded != nil && *detail.SubscriptionSucceeded) || upStatus == "succeeded" {
+		_ = s.db.WithContext(ctx).Model(&order).Updates(updates).Error
+		s.finalizeSucceeded(ctx, &order)
+		_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+		return &RedeemStatusDTO{Order: &order}, nil
+	}
+
+	if (detail.SubscriptionSucceeded != nil && !*detail.SubscriptionSucceeded) || upStatus == "failed" {
+		_ = s.db.WithContext(ctx).Model(&order).Updates(updates).Error
+		errCode := detail.FailureCode
+		if errCode == "" {
+			errCode = detail.ErrorCode
+		}
+		errMsg := detail.FailureMessage
+		if errMsg == "" {
+			errMsg = "订阅执行失败，已释放卡密，请检查账号或重新获取 Session 后重试"
+		}
+		s.finalizeFailed(ctx, &order, errCode, mapFriendlyErrorMessage(errCode, errMsg), true)
+		_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+		return &RedeemStatusDTO{Order: &order}, nil
+	}
+
+	// Still processing
+	if detail.Stage == "awaiting_captcha" {
+		updates["status"] = "awaiting_captcha"
+		retryIn = 4
+	} else {
+		updates["status"] = "processing"
+	}
+	nextPoll := time.Now().UTC().Add(nextBackoff(order.PollAttempts + 1))
+	updates["next_poll_at"] = &nextPoll
+	_ = s.db.WithContext(ctx).Model(&order).Updates(updates).Error
+	_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+
+	// Return ephemeral captcha ONLY in live HTTP response (never persisted to DB)
+	return &RedeemStatusDTO{
+		Order:   &order,
+		Captcha: detail.Captcha,
+		RetryIn: retryIn,
+	}, nil
+}
+
+func (s *RedeemService) LookupByCDK(ctx context.Context, cdkCode string) (*RedeemStatusDTO, error) {
+	code := strings.ToUpper(strings.TrimSpace(cdkCode))
+	var order model.RedemptionOrder
+	if err := s.db.WithContext(ctx).Where("cdk_code_text = ?", code).Order("id DESC").First(&order).Error; err != nil {
+		return nil, errors.New("未找到该卡密对应的充值记录")
+	}
+	return s.PollRedemption(ctx, order.ClientOrderNo)
+}
+
+func (s *RedeemService) allocateCard(ctx context.Context, product *model.Product, orderNo string) (int64, string, error) {
+	// 1. Try card pool first unless create_only
+	if product.CardMode != "create_only" {
+		var card model.CardPoolItem
+		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			q := tx.Where("status = ? AND usage_count < max_usage", "active")
+			if product.OrbitProductCode != "" {
+				q = q.Where("product_code = ? OR product_code = ''", product.OrbitProductCode)
+			}
+			q = q.Order("usage_count ASC, id ASC")
+			if s.cfg.DBDriver == "postgres" {
+				q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+			}
+			if err := q.First(&card).Error; err != nil {
+				return err
+			}
+			return tx.Model(&card).Updates(map[string]any{
+				"status":             "in_use",
+				"locked_by_order_no": orderNo,
+			}).Error
+		})
+		if err == nil && card.OrbitCardID > 0 {
+			return card.OrbitCardID, "", nil
+		}
+		if product.CardMode == "pool_only" {
+			return 0, "", ErrNoAvailableCard
+		}
+	}
+
+	// 2. Fallback or create_only: open a fresh card via Orbitcard createCard with full idempotency persistence
+	if product.OrbitProductCode == "" || product.InitialCardAmount == "" {
+		return 0, "", ErrNoAvailableCard
+	}
+
+	openOrder, err := s.OpenCardWithPersistence(ctx, product.OrbitProductCode, product.InitialCardAmount, product.SingleUseCard, "自动开卡:"+orderNo)
+	if err != nil {
+		return 0, "", fmt.Errorf("自动开卡失败: %w", err)
+	}
+	if openOrder.Status == "success" && openOrder.OrbitCardID > 0 {
+		// Lock newly opened card for this redemption
+		_ = s.db.WithContext(ctx).Model(&model.CardPoolItem{}).
+			Where("orbit_card_id = ?", openOrder.OrbitCardID).
+			Updates(map[string]any{"status": "in_use", "locked_by_order_no": orderNo}).Error
+		return openOrder.OrbitCardID, openOrder.LocalOrderNo, nil
+	}
+	return 0, openOrder.LocalOrderNo, errors.New("新卡正在异步开通中，请 15 秒后重新点击提交（系统已记录开卡单，不会重复扣费）")
+}
+
+// OpenCardWithPersistence strictly follows Orbitcard's createCard persistence & replay contract.
+func (s *RedeemService) OpenCardWithPersistence(ctx context.Context, productCode, amount string, singleUse bool, note string) (*model.CardOpenOrder, error) {
+	reqBody, err := json.Marshal(orbitcard.CreateCardRequest{
+		ProductCode: productCode,
+		Amount:      amount,
+		Quantity:    1,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	localNo := crypto.GenerateOrderNo("CARD")
+	idemKey := "card-" + localNo
+	openOrder := model.CardOpenOrder{
+		LocalOrderNo:      localNo,
+		IdempotencyKey:    idemKey,
+		RawBody:           string(reqBody),
+		ProductCode:       productCode,
+		Amount:            amount,
+		Status:            "waiting_confirmation",
+		RetryAfterSeconds: 5,
+	}
+	// Persist BEFORE calling createCard!
+	if err := s.db.WithContext(ctx).Create(&openOrder).Error; err != nil {
+		return nil, err
+	}
+
+	if err := s.ReplayOpenCardOrder(ctx, &openOrder, singleUse, note); err != nil {
+		return &openOrder, err
+	}
+	return &openOrder, nil
+}
+
+// ReplayOpenCardOrder safely replays an existing CardOpenOrder with its exact persisted IdempotencyKey & RawBody.
+func (s *RedeemService) ReplayOpenCardOrder(ctx context.Context, openOrder *model.CardOpenOrder, singleUse bool, note string) error {
+	resp, err := s.orbit.CreateCardRaw(ctx, []byte(openOrder.RawBody), openOrder.IdempotencyKey)
+	outcome, data := orbitcard.ClassifyCreateCard(resp, err)
+
+	now := time.Now().UTC()
+	updates := map[string]any{
+		"attempts": openOrder.Attempts + 1,
+	}
+	if data != nil {
+		if data.OrderNo != "" {
+			updates["orbit_order_no"] = data.OrderNo
+		}
+		if data.RetryAfterSeconds > 0 {
+			updates["retry_after_seconds"] = data.RetryAfterSeconds
+		}
+	}
+
+	switch outcome {
+	case orbitcard.CreateCardSuccess:
+		updates["status"] = "success"
+		updates["completed"] = true
+		updates["orbit_card_id"] = data.CardID
+		updates["next_poll_at"] = nil
+		_ = s.db.WithContext(ctx).Model(openOrder).Updates(updates).Error
+		openOrder.Status = "success"
+		openOrder.Completed = true
+		openOrder.OrbitCardID = data.CardID
+
+		// Register opened card into local CardPool
+		maxUsage := 1
+		if !singleUse {
+			maxUsage = 999
+		}
+		poolItem := model.CardPoolItem{
+			OrbitCardID:  data.CardID,
+			ProductCode:  openOrder.ProductCode,
+			Status:       "active",
+			SingleUse:    singleUse,
+			MaxUsage:     maxUsage,
+			Note:         note,
+			LastSyncedAt: &now,
+		}
+		_ = s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&poolItem).Error
+		return nil
+
+	case orbitcard.CreateCardFinalFailure:
+		updates["status"] = data.Status // failed or refunded
+		updates["completed"] = true
+		updates["next_poll_at"] = nil
+		_ = s.db.WithContext(ctx).Model(openOrder).Updates(updates).Error
+		openOrder.Status = data.Status
+		openOrder.Completed = true
+		return fmt.Errorf("上游开卡终态失败 (%s)", data.Status)
+
+	case orbitcard.CreateCardWaitingConfirmation:
+		waitSec := 5
+		if data != nil && data.RetryAfterSeconds > waitSec {
+			waitSec = data.RetryAfterSeconds
+		}
+		next := now.Add(time.Duration(waitSec) * time.Second)
+		updates["status"] = "waiting_confirmation"
+		updates["completed"] = false
+		updates["next_poll_at"] = &next
+		_ = s.db.WithContext(ctx).Model(openOrder).Updates(updates).Error
+		openOrder.Status = "waiting_confirmation"
+		return nil
+
+	default:
+		next := now.Add(nextBackoff(openOrder.Attempts + 1))
+		updates["status"] = "reconcile_required"
+		updates["completed"] = false
+		updates["next_poll_at"] = &next
+		if err != nil {
+			updates["last_error"] = truncate(err.Error(), 240)
+		} else if resp != nil && resp.Envelope != nil {
+			updates["last_error"] = fmt.Sprintf("http=%d code=%d msg=%s", resp.HTTPStatus, resp.Envelope.Code, resp.Envelope.DisplayMessage())
+		}
+		_ = s.db.WithContext(ctx).Model(openOrder).Updates(updates).Error
+		openOrder.Status = "reconcile_required"
+		return nil
+	}
+}
+
+func (s *RedeemService) ReconcilePendingOpenCards(ctx context.Context) int {
+	if !s.orbit.IsConfigured() {
+		return 0
+	}
+	now := time.Now().UTC()
+	var orders []model.CardOpenOrder
+	if err := s.db.WithContext(ctx).
+		Where("completed = ? AND (next_poll_at IS NULL OR next_poll_at <= ?) AND attempts < ?", false, now, 40).
+		Order("id ASC").Limit(10).Find(&orders).Error; err != nil {
+		return 0
+	}
+	for i := range orders {
+		_ = s.ReplayOpenCardOrder(ctx, &orders[i], true, "后台自动对账入池")
+	}
+	return len(orders)
+}
+
+func (s *RedeemService) ReconcileActiveRedemptions(ctx context.Context) int {
+	if !s.orbit.IsConfigured() {
+		return 0
+	}
+	now := time.Now().UTC()
+	var orders []model.RedemptionOrder
+	if err := s.db.WithContext(ctx).
+		Where("status IN ? AND active_until > ? AND (next_poll_at IS NULL OR next_poll_at <= ?)",
+			[]string{"processing", "awaiting_captcha", "reconciling"}, now, now).
+		Order("id ASC").Limit(15).Find(&orders).Error; err != nil {
+		return 0
+	}
+	for _, o := range orders {
+		_, _ = s.PollRedemption(ctx, o.ClientOrderNo)
+	}
+	return len(orders)
+}
+
+func (s *RedeemService) finalizeSucceeded(ctx context.Context, order *model.RedemptionOrder) {
+	now := time.Now().UTC()
+	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.RedemptionOrder{}).Where("id = ?", order.ID).Updates(map[string]any{
+			"status":       "succeeded",
+			"completed_at": &now,
+			"next_poll_at": nil,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.CDKCode{}).Where("id = ?", order.CDKCodeID).Updates(map[string]any{
+			"status": "used",
+		}).Error; err != nil {
+			return err
+		}
+		if order.OrbitCardID > 0 {
+			var card model.CardPoolItem
+			if err := tx.Where("orbit_card_id = ?", order.OrbitCardID).First(&card).Error; err == nil {
+				newUsage := card.UsageCount + 1
+				nextStatus := "active"
+				if card.SingleUse || newUsage >= card.MaxUsage {
+					nextStatus = "consumed"
+				}
+				_ = tx.Model(&card).Updates(map[string]any{
+					"usage_count":        newUsage,
+					"status":             nextStatus,
+					"locked_by_order_no": "",
+				}).Error
+			}
+		}
+		return nil
+	})
+}
+
+func (s *RedeemService) finalizeFailed(ctx context.Context, order *model.RedemptionOrder, code, msg string, releaseCDK bool) {
+	now := time.Now().UTC()
+	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		_ = tx.Model(&model.RedemptionOrder{}).Where("id = ?", order.ID).Updates(map[string]any{
+			"status":        "failed",
+			"error_code":    code,
+			"error_message": truncate(msg, 240),
+			"completed_at":  &now,
+			"next_poll_at":  nil,
+		}).Error
+		if releaseCDK {
+			_ = tx.Model(&model.CDKCode{}).
+				Where("id = ? AND status = ?", order.CDKCodeID, "redeeming").
+				Updates(map[string]any{"status": "available"}).Error
+		}
+		if order.OrbitCardID > 0 {
+			_ = tx.Model(&model.CardPoolItem{}).
+				Where("orbit_card_id = ? AND locked_by_order_no = ?", order.OrbitCardID, order.ClientOrderNo).
+				Updates(map[string]any{"status": "active", "locked_by_order_no": ""}).Error
+		}
+		return nil
+	})
+}
+
+func (s *RedeemService) rejectAndReleaseCDK(ctx context.Context, order *model.RedemptionOrder, cardID int64, code, msg string) {
+	_ = s.db.WithContext(ctx).Model(&model.RedemptionOrder{}).Where("id = ?", order.ID).Update("submission_outcome", "rejected").Error
+	if cardID > 0 {
+		order.OrbitCardID = cardID
+	}
+	s.finalizeFailed(ctx, order, code, msg, true)
+}
+
+func validateAndExtractSession(serviceCode string, raw json.RawMessage) (string, error) {
+	if serviceCode == "grok" {
+		// Grok accepts either a JSON string (raw SSO) or a credential JSON object
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			if strings.TrimSpace(s) == "" {
+				return "", ErrSessionInvalid
+			}
+			return "", nil
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil || len(obj) == 0 {
+			return "", ErrSessionInvalid
+		}
+		return "", nil
+	}
+
+	// ChatGPT must be a JSON object containing accessToken (and usually user.email)
+	var obj struct {
+		AccessToken string `json:"accessToken"`
+		User        struct {
+			Email string `json:"email"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", ErrSessionInvalid
+	}
+	if strings.TrimSpace(obj.AccessToken) == "" {
+		return "", errors.New("Session JSON 缺少 accessToken，请从 chatgpt.com/api/auth/session 完整复制")
+	}
+	return strings.TrimSpace(obj.User.Email), nil
+}
+
+func nextBackoff(attempt int) time.Duration {
+	steps := []int{2, 5, 10, 20, 30}
+	idx := attempt - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(steps) {
+		idx = len(steps) - 1
+	}
+	jitterMs := rand.Intn(500)
+	return time.Duration(steps[idx])*time.Second + time.Duration(jitterMs)*time.Millisecond
+}
+
+func mapFriendlyErrorMessage(code, fallback string) string {
+	switch code {
+	case "40027", "59004":
+		return "Session 已失效或不完整，请重新登录 ChatGPT 并复制最新完整 Session JSON 后重试（卡密已释放）"
+	case "59005":
+		return "所选支付卡暂不可用，请重试或联系客服（卡密已释放）"
+	case "59016":
+		return "当前订阅并发已满，请稍候 10 秒后重试（卡密已释放）"
+	case "30002":
+		return "平台服务费余额不足，请联系客服处理（卡密已释放）"
+	case "59001":
+		return "订阅服务暂未开启，请联系客服（卡密已释放）"
+	default:
+		return fallback
+	}
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max]
+}
