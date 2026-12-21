@@ -37,72 +37,108 @@ function CardChipMark({ className }: { className?: string }) {
   );
 }
 
-type CardFinish = "alpine" | "slate" | "midnight" | "obsidian_gold";
+/** Subtle contactless NFC arc engraving */
+function ContactlessMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className={className}>
+      <path d="M5.5 5.5a3.6 3.6 0 0 1 0 5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      <path d="M8.2 3.8a6 6 0 0 1 0 8.4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      <path d="M10.9 2.2a8.3 8.3 0 0 1 0 11.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+type CardFinish = "emerald_carbon" | "cyan_slate" | "indigo_titanium" | "obsidian_gold";
 
 const FINISH_MAP: Record<
   CardFinish,
   {
     surface: string;
     border: string;
+    laserLine: string;
+    dotColor: string;
     logoColor: string;
     titleColor: string;
     metaColor: string;
+    numberColor: string;
+    pillBg: string;
     chipColor: string;
     glow: string;
+    holoRgb: string;
   }
 > = {
-  // Apple Card Titanium / Matte Alpine Pearl (Plus)
-  alpine: {
-    surface: "bg-gradient-to-br from-[#fafcfb] via-[#f1f5f3] to-[#e4ece8] dark:from-[#17211d] dark:via-[#111916] dark:to-[#0c1210]",
-    border: "border-black/[0.08] dark:border-emerald-200/15",
-    logoColor: "text-[#0e3f2e] dark:text-emerald-300",
-    titleColor: "text-[#0f172a] dark:text-zinc-50",
-    metaColor: "text-[#475569] dark:text-zinc-400",
-    chipColor: "text-[#0e3f2e]/30 dark:text-emerald-200/25",
-    glow: "radial-gradient(80% 70% at 95% 0%, rgba(16, 185, 129, 0.14), transparent 70%)",
-  },
-  // Anodized Slate Aluminum (Pro 10x / 5x)
-  slate: {
-    surface: "bg-gradient-to-br from-[#232a36] via-[#191f29] to-[#11151d]",
-    border: "border-white/[0.12]",
-    logoColor: "text-slate-100",
+  // Carbon Obsidian + Laser Emerald (Plus)
+  emerald_carbon: {
+    surface: "bg-gradient-to-br from-[#0e1b17] via-[#09110f] to-[#060809]",
+    border: "border-emerald-400/20",
+    laserLine: "via-emerald-400/90",
+    dotColor: "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]",
+    logoColor: "text-emerald-300",
     titleColor: "text-white",
-    metaColor: "text-slate-400",
-    chipColor: "text-slate-300/30",
-    glow: "radial-gradient(80% 70% at 95% 0%, rgba(148, 163, 184, 0.22), transparent 70%)",
+    metaColor: "text-emerald-200/60",
+    numberColor: "text-emerald-200/35",
+    pillBg: "bg-emerald-400/[0.08] border-emerald-400/25 text-emerald-200",
+    chipColor: "text-emerald-300/45",
+    glow: "radial-gradient(90% 80% at 100% 0%, rgba(16, 185, 129, 0.24), transparent 68%)",
+    holoRgb: "52, 211, 153",
   },
-  // Midnight Titanium (Pro 20x)
-  midnight: {
-    surface: "bg-gradient-to-br from-[#1f1c2e] via-[#161421] to-[#0e0c14]",
-    border: "border-white/[0.12]",
-    logoColor: "text-indigo-200",
+  // Anodized Gunmetal + Laser Ice-Cyan (Pro 5x / 10x)
+  cyan_slate: {
+    surface: "bg-gradient-to-br from-[#0d1826] via-[#090f18] to-[#06080b]",
+    border: "border-sky-400/20",
+    laserLine: "via-sky-400/90",
+    dotColor: "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)]",
+    logoColor: "text-sky-300",
     titleColor: "text-white",
-    metaColor: "text-zinc-400",
-    chipColor: "text-indigo-200/30",
-    glow: "radial-gradient(80% 70% at 95% 0%, rgba(165, 180, 252, 0.2), transparent 70%)",
+    metaColor: "text-sky-200/60",
+    numberColor: "text-sky-200/35",
+    pillBg: "bg-sky-400/[0.08] border-sky-400/25 text-sky-200",
+    chipColor: "text-sky-300/45",
+    glow: "radial-gradient(90% 80% at 100% 0%, rgba(56, 189, 248, 0.25), transparent 68%)",
+    holoRgb: "56, 189, 248",
   },
-  // Obsidian Brushed Gold (Pro 50x / 25x Flagship)
+  // Midnight Titanium + Laser Electric-Violet (Pro 20x)
+  indigo_titanium: {
+    surface: "bg-gradient-to-br from-[#161129] via-[#0d0a18] to-[#07060b]",
+    border: "border-violet-400/22",
+    laserLine: "via-violet-400/90",
+    dotColor: "bg-violet-400 shadow-[0_0_8px_rgba(167,139,250,0.9)]",
+    logoColor: "text-violet-300",
+    titleColor: "text-white",
+    metaColor: "text-violet-200/60",
+    numberColor: "text-violet-200/35",
+    pillBg: "bg-violet-400/[0.08] border-violet-400/25 text-violet-200",
+    chipColor: "text-violet-300/45",
+    glow: "radial-gradient(90% 80% at 100% 0%, rgba(167, 139, 250, 0.25), transparent 68%)",
+    holoRgb: "167, 139, 250",
+  },
+  // Brushed Obsidian + Laser Champagne-Gold (Pro 25x / 50x Flagship)
   obsidian_gold: {
-    surface: "bg-gradient-to-br from-[#1d1914] via-[#14110e] to-[#0b0a08]",
-    border: "border-[#e6b97a]/25",
-    logoColor: "text-[#ebb975]",
-    titleColor: "text-[#fff4e4]",
-    metaColor: "text-[#b69f82]",
-    chipColor: "text-[#ebb975]/35",
-    glow: "radial-gradient(80% 70% at 95% 0%, rgba(235, 185, 117, 0.22), transparent 70%)",
+    surface: "bg-gradient-to-br from-[#1e170e] via-[#120e09] to-[#080706]",
+    border: "border-[#ebb975]/28",
+    laserLine: "via-[#f3cb8f]/95",
+    dotColor: "bg-[#ebb975] shadow-[0_0_8px_rgba(235,185,117,0.9)]",
+    logoColor: "text-[#f2c98a]",
+    titleColor: "text-[#fff7ea]",
+    metaColor: "text-[#d4b68c]/70",
+    numberColor: "text-[#ebb975]/40",
+    pillBg: "bg-[#ebb975]/[0.1] border-[#ebb975]/28 text-[#f6d5a2]",
+    chipColor: "text-[#ebb975]/50",
+    glow: "radial-gradient(90% 80% at 100% 0%, rgba(235, 185, 117, 0.28), transparent 68%)",
+    holoRgb: "235, 185, 117",
   },
 };
 
 function resolveFinish(accentColor?: string): CardFinish {
   switch (accentColor) {
     case "blue":
-      return "slate";
+      return "cyan_slate";
     case "violet":
-      return "midnight";
+      return "indigo_titanium";
     case "amber":
       return "obsidian_gold";
     default:
-      return "alpine";
+      return "emerald_carbon";
   }
 }
 
@@ -125,86 +161,171 @@ export function ProductCardArt({
   size?: "md" | "lg";
   className?: string;
 }) {
+  const cardRef = React.useRef<HTMLDivElement>(null);
   const finish = FINISH_MAP[resolveFinish(accentColor)];
   const isGrok = serviceCode === "grok";
+  const shortCode = (planBadge || planType || "PLUS")
+    .replace(/^gpt-?/i, "")
+    .replace(/^pro-?/i, "")
+    .toUpperCase()
+    .slice(0, 6);
   const displayTier = isGrok
     ? `Grok ${planBadge || planType || ""}`
     : `ChatGPT ${planBadge || planType || "Plus"}`;
 
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = cardRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width;
+    const py = (e.clientY - rect.top) / rect.height;
+    const rx = (0.5 - py) * 7;
+    const ry = (px - 0.5) * 7;
+    el.style.setProperty("--rx", `${rx.toFixed(2)}deg`);
+    el.style.setProperty("--ry", `${ry.toFixed(2)}deg`);
+    el.style.setProperty("--gx", `${(px * 100).toFixed(1)}%`);
+    el.style.setProperty("--gy", `${(py * 100).toFixed(1)}%`);
+    el.style.setProperty("--go", "1");
+  };
+
+  const handlePointerLeave = () => {
+    const el = cardRef.current;
+    if (!el) return;
+    el.style.setProperty("--rx", "0deg");
+    el.style.setProperty("--ry", "0deg");
+    el.style.setProperty("--go", "0");
+  };
+
   return (
-    <div
-      className={cn(
-        "relative w-full overflow-hidden rounded-[16px] border select-none flex flex-col justify-between transition-transform duration-300",
-        size === "lg" ? "aspect-[1.62/1] p-6" : "aspect-[1.65/1] p-4",
-        finish.surface,
-        finish.border,
-        className
-      )}
-    >
-      {/* Subtle metallic ambient glow */}
+    <div style={{ perspective: "900px" }} className="w-full">
       <div
-        className="pointer-events-none absolute inset-0"
-        style={{ background: finish.glow }}
-      />
-
-      {/* Subtle diagonal satin specular sweep on parent group hover */}
-      <div className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000 ease-out bg-gradient-to-r from-transparent via-white/[0.09] to-transparent" />
-
-      {/* Top Row: Authentic Brand Logo + Engraved Region Code */}
-      <div className="relative z-10 flex items-start justify-between gap-2">
-        <div className={cn("flex items-center gap-2", finish.logoColor)}>
-          {isGrok ? (
-            <GrokMark className={size === "lg" ? "size-7" : "size-6"} />
-          ) : (
-            <OpenAIMark className={size === "lg" ? "size-7" : "size-6"} />
+        ref={cardRef}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
+        style={
+          {
+            "--rx": "0deg",
+            "--ry": "0deg",
+            "--gx": "50%",
+            "--gy": "0%",
+            "--go": "0",
+            transform: "rotateX(var(--rx)) rotateY(var(--ry))",
+          } as React.CSSProperties
+        }
+        className={cn(
+          "relative w-full overflow-hidden rounded-[14px] border select-none flex flex-col justify-between transition-transform duration-200 ease-out will-change-transform",
+          size === "lg" ? "aspect-[1.62/1] p-6" : "aspect-[1.65/1] p-4",
+          finish.surface,
+          finish.border,
+          className
+        )}
+      >
+        {/* Top laser-etched energy beam */}
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent to-transparent",
+            finish.laserLine
           )}
+        />
+
+        {/* Ambient metallic corner glow */}
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{ background: finish.glow }}
+        />
+
+        {/* Precision micro-grid etched inside the card */}
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.18]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px)",
+            backgroundSize: "20px 20px",
+            maskImage: "radial-gradient(ellipse 90% 80% at 80% 10%, #000 10%, transparent 75%)",
+            WebkitMaskImage: "radial-gradient(ellipse 90% 80% at 80% 10%, #000 10%, transparent 75%)",
+          }}
+        />
+
+        {/* Cursor-tracking holographic foil glare */}
+        <div
+          className="pointer-events-none absolute inset-0 transition-opacity duration-200"
+          style={{
+            opacity: "var(--go)",
+            background: `radial-gradient(220px circle at var(--gx) var(--gy), rgba(${finish.holoRgb}, 0.22), rgba(255,255,255,0.06) 35%, transparent 70%)`,
+          }}
+        />
+
+        {/* Top Row: Authentic Brand Logo + Telemetry Region Pill */}
+        <div className="relative z-10 flex items-center justify-between gap-2">
+          <div className={cn("flex items-center gap-2", finish.logoColor)}>
+            {isGrok ? (
+              <GrokMark className={size === "lg" ? "size-7" : "size-5"} />
+            ) : (
+              <OpenAIMark className={size === "lg" ? "size-7" : "size-5"} />
+            )}
+            <span
+              className={cn(
+                "font-mono uppercase tracking-[0.18em] font-medium opacity-90",
+                size === "lg" ? "text-[11px]" : "text-[10px]"
+              )}
+            >
+              {isGrok ? "X.AI" : "OPENAI"}
+            </span>
+          </div>
+
           <span
             className={cn(
-              "font-mono uppercase tracking-[0.16em] opacity-75",
-              size === "lg" ? "text-[11px]" : "text-[10px]"
+              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono uppercase tracking-[0.12em]",
+              size === "lg" ? "text-[10px]" : "text-[9px]",
+              finish.pillBg
             )}
           >
-            {isGrok ? "X.AI" : "OPENAI"}
+            <span className={cn("size-1.5 rounded-full", finish.dotColor)} />
+            {paymentRegion ? `${paymentRegion} · ` : ""}CDK
           </span>
         </div>
 
-        <span
-          className={cn(
-            "font-mono uppercase tracking-[0.12em] opacity-85",
-            size === "lg" ? "text-[11px]" : "text-[10px]",
-            finish.metaColor
-          )}
-        >
-          {paymentRegion ? `${paymentRegion} · ` : ""}CDK
-        </span>
-      </div>
-
-      {/* Bottom Row: Editorial Tier Typography + Subtle EMV Chip Engraving */}
-      <div className="relative z-10 flex items-end justify-between gap-3">
-        <div className="min-w-0">
+        {/* Middle Row: Precision Embossed Card Code */}
+        <div className="relative z-10 flex items-center justify-between gap-2 my-auto">
           <div
             className={cn(
-              "font-semibold tracking-tight leading-tight truncate",
-              size === "lg" ? "text-2xl" : "text-[17px]",
-              finish.titleColor
+              "font-mono tracking-[0.22em] uppercase",
+              size === "lg" ? "text-xs" : "text-[10px]",
+              finish.numberColor
             )}
           >
-            {displayTier}
-          </div>
-          <div
-            className={cn(
-              "mt-0.5 tracking-wide truncate",
-              size === "lg" ? "text-xs" : "text-[11px]",
-              finish.metaColor
-            )}
-          >
-            {badgeText || "自助激活卡密"} · 一卡一充
+            ••••&nbsp;&nbsp;••••&nbsp;&nbsp;••••&nbsp;&nbsp;{shortCode}
           </div>
         </div>
 
-        <CardChipMark
-          className={cn("shrink-0", size === "lg" ? "w-9 h-7" : "w-7 h-5", finish.chipColor)}
-        />
+        {/* Bottom Row: Editorial Tier Typography + Contactless & EMV Chip */}
+        <div className="relative z-10 flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div
+              className={cn(
+                "font-semibold tracking-tight leading-tight truncate",
+                size === "lg" ? "text-2xl" : "text-[17px]",
+                finish.titleColor
+              )}
+            >
+              {displayTier}
+            </div>
+            <div
+              className={cn(
+                "mt-0.5 tracking-wide truncate",
+                size === "lg" ? "text-xs" : "text-[11px]",
+                finish.metaColor
+              )}
+            >
+              {badgeText || "自助激活卡密"} · 一卡一充
+            </div>
+          </div>
+
+          <div className={cn("flex items-center gap-1.5 shrink-0", finish.chipColor)}>
+            <ContactlessMark className={size === "lg" ? "size-4" : "size-3.5"} />
+            <CardChipMark className={size === "lg" ? "w-9 h-7" : "w-7 h-5"} />
+          </div>
+        </div>
       </div>
     </div>
   );

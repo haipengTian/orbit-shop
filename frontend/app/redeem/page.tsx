@@ -431,17 +431,28 @@ function RedeemConsoleInner() {
 
                 {/* Session Payload Textarea */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-zinc-100">{t.sessionLabel}</label>
-                    <a
-                      href="https://chatgpt.com/api/auth/session"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/12 border border-amber-500/30 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
-                    >
-                      {t.getSession}
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href="https://session.thpvip.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.12] hover:text-white transition-colors"
+                      >
+                        {lang === "zh" ? "一键导出助手" : "Session Helper"}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                      <a
+                        href="https://chatgpt.com/api/auth/session"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/12 border border-amber-500/30 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
+                      >
+                        {t.getSession}
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
                   </div>
                   <textarea
                     rows={6}
@@ -633,17 +644,28 @@ function RedeemConsoleInner() {
                   <div>
                     <div className="font-semibold text-zinc-100">获取 Session</div>
                     <p className="text-zinc-400 mt-0.5 leading-relaxed">
-                      打开页面，全选并复制完整 JSON：
+                      可使用一键导出助手（支持四端），或直接打开接口页全选复制 JSON：
                     </p>
-                    <a
-                      href="https://chatgpt.com/api/auth/session"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-amber-300 hover:underline mt-0.5 font-mono text-[11px]"
-                    >
-                      chatgpt.com/api/auth/session
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                    <div className="flex flex-col gap-1 mt-1">
+                      <a
+                        href="https://session.thpvip.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-emerald-300 hover:underline font-mono text-[11px]"
+                      >
+                        session.thpvip.com（一键导出助手）
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                      <a
+                        href="https://chatgpt.com/api/auth/session"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-amber-300 hover:underline font-mono text-[11px]"
+                      >
+                        chatgpt.com/api/auth/session
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
                   </div>
                 </div>
 
