@@ -310,6 +310,13 @@ function RedeemConsoleInner() {
                 {t.shopLink}
               </Link>
 
+              <Link
+                href="/orders"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-zinc-300 bg-[#161311] border border-white/10 hover:border-amber-500/40 hover:text-amber-100 transition-colors"
+              >
+                {lang === "zh" ? "订单查询" : "Orders"}
+              </Link>
+
               <div className="inline-flex items-center rounded-full bg-[#161311] border border-white/10 p-0.5 text-xs">
                 <button
                   type="button"

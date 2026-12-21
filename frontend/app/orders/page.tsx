@@ -37,22 +37,65 @@ function OrdersLookupContent() {
   const [results, setResults] = useState<OrderResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [autoPolling, setAutoPolling] = useState(false);
+
+  const qOrder = searchParams.get("order_no");
+  const qToken = searchParams.get("token");
 
   useEffect(() => {
-    const qOrder = searchParams.get("order_no");
-    const qToken = searchParams.get("token");
-    if (qOrder && qToken) {
-      setLoading(true);
-      setSearched(true);
-      apiRequest<{ orders: OrderResult[] }>("/api/v1/shop/orders/query", {
-        method: "POST",
-        body: JSON.stringify({ order_no: qOrder, access_token: qToken }),
-      })
-        .then((res) => setResults(res.orders || []))
-        .catch((err) => toast.error(err instanceof Error ? err.message : "查询订单失败"))
-        .finally(() => setLoading(false));
-    }
-  }, [searchParams]);
+    if (!qOrder || !qToken) return;
+    let cancelled = false;
+    let attempts = 0;
+    let timer: number | undefined;
+
+    const pollOnce = async (isFirst: boolean) => {
+      if (isFirst) {
+        setLoading(true);
+        setSearched(true);
+      }
+      try {
+        const res = await apiRequest<{ orders: OrderResult[] }>("/api/v1/shop/orders/query", {
+          method: "POST",
+          body: JSON.stringify({ order_no: qOrder, access_token: qToken }),
+        });
+        if (cancelled) return;
+        const orders = res.orders || [];
+        setResults(orders);
+        const first = orders[0];
+        const delivered = first?.order.status === "delivered" && (first.cdks?.length || 0) > 0;
+        const stillPending = first && first.order.status === "pending_payment";
+        if (delivered) {
+          setAutoPolling(false);
+          if (!isFirst) {
+            toast.success("付款已确认，CDK 卡密已自动发放！");
+          }
+          return;
+        }
+        if (stillPending && attempts < 48) {
+          attempts += 1;
+          setAutoPolling(true);
+          timer = window.setTimeout(() => void pollOnce(false), 2500);
+        } else {
+          setAutoPolling(false);
+        }
+      } catch (err) {
+        if (!cancelled && isFirst) {
+          toast.error(err instanceof Error ? err.message : "查询订单失败");
+        }
+        setAutoPolling(false);
+      } finally {
+        if (!cancelled && isFirst) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void pollOnce(true);
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [qOrder, qToken]);
 
   async function handleQuery(e: React.FormEvent) {
     e.preventDefault();
@@ -240,8 +283,22 @@ function OrdersLookupContent() {
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 text-xs text-zinc-400 py-1">
-                      <KeyRound className="size-3.5" />
-                      <span>该订单尚未完成支付，暂未发放卡密。</span>
+                      {autoPolling && item.order.status === "pending_payment" ? (
+                        <>
+                          <span className="relative flex size-2 shrink-0">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                            <span className="relative inline-flex rounded-full size-2 bg-amber-400" />
+                          </span>
+                          <span className="text-amber-300">
+                            正在等待支付回调确认（每 2.5 秒自动刷新），到账后自动弹出 CDK 卡密…
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <KeyRound className="size-3.5" />
+                          <span>该订单尚未完成支付，暂未发放卡密。</span>
+                        </>
+                      )}
                     </div>
                   )}
                 </SpotlightCard>

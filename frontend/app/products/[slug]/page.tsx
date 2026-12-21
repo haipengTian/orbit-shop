@@ -62,6 +62,19 @@ const STORE_TABS_LIST =
 const STORE_TAB_TRIGGER =
   "relative flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-0 pb-3 pt-1 text-xs font-medium text-zinc-400 shadow-none transition-colors hover:text-zinc-100 data-[state=active]:border-b-white data-[state=active]:text-white data-[state=active]:bg-transparent data-[state=active]:shadow-none cursor-pointer";
 
+function formatPaymentOption(provider: string, channel: string, displayName: string): string {
+  if (channel === "alipay") {
+    return provider === "alipay_f2f" ? "支付宝官方直连 · 即时发卡" : "支付宝 · 即时自动发卡";
+  }
+  if (channel === "wxpay") {
+    return "微信支付 · 即时自动发卡";
+  }
+  if (channel === "mock") {
+    return "测试 / 人工确认模式";
+  }
+  return displayName;
+}
+
 function ProductDetailInner() {
   const params = useParams<{ slug: string }>();
   const searchParams = useSearchParams();
@@ -662,7 +675,7 @@ function ProductDetailInner() {
                                         value={`${g.provider}:${ch}`}
                                         className="focus:bg-white/[0.1] focus:text-white"
                                       >
-                                        {g.display_name}（{ch === "alipay" ? "支付宝" : ch === "wxpay" ? "微信" : "测试"}）
+                                        {formatPaymentOption(g.provider, ch, g.display_name)}
                                       </SelectItem>
                                     ))
                                   )}

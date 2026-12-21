@@ -54,8 +54,8 @@ export function StorefrontHeader({
 
   return (
     <header className="sticky top-0 z-40 h-14 bg-[#050608]/80 backdrop-blur-xl border-b border-white/[0.08]">
-      {/* Fixed 3-column grid guarantees center navigation stays pixel-locked across every page */}
-      <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+      {/* Mobile uses flex justify-between; desktop (md+) uses fixed 3-column grid for pixel-locked nav */}
+      <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-3">
         {/* Left: Brand Logo */}
         <div className="justify-self-start flex items-center">
           <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
