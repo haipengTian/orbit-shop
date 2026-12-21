@@ -43,7 +43,14 @@ export default function AdminSettingsPage() {
   const [configs, setConfigs] = useState<PaymentConfigItem[]>([]);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
 
-  const [epay, setEpay] = useState({ enabled: false, gateway_url: "", pid: "", key: "" });
+  const [epay, setEpay] = useState({
+    enabled: false,
+    gateway_url: "",
+    pid: "",
+    key: "",
+    enable_alipay: true,
+    enable_wxpay: true,
+  });
   const [alipay, setAlipay] = useState({ enabled: false, app_id: "", private_key_pem: "", alipay_public_pem: "" });
   const [mockEnabled, setMockEnabled] = useState(true);
 
@@ -67,6 +74,8 @@ export default function AdminSettingsPage() {
           gateway_url: ep.config_view?.gateway_url || "",
           pid: ep.config_view?.pid || "",
           key: ep.config_view?.key || "",
+          enable_alipay: ep.config_view?.enable_alipay !== "false",
+          enable_wxpay: ep.config_view?.enable_wxpay !== "false",
         });
       }
       const al = list.find((i) => i.provider === "alipay_f2f");
@@ -158,13 +167,13 @@ export default function AdminSettingsPage() {
             />
           </div>
 
-          {/* Epay */}
+          {/* Epay / PerPay */}
           <div className="rounded-xl border border-border/70 p-5 space-y-4">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <div className="text-sm font-semibold">彩虹易支付协议 (epay · 支付宝 + 微信)</div>
+                <div className="text-sm font-semibold">易支付 V1 / 自托管 PerPay 协议 (epay)</div>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  标准 MD5 签名校验，建议定期从商户平台提现，避免留存大额余额
+                  标准 MD5 签名校验，兼容彩虹易支付与自托管 PerPay（对接 PerPay 时请关闭下方微信通道，仅保留支付宝）
                 </p>
               </div>
               <Switch checked={epay.enabled} onCheckedChange={(v) => setEpay({ ...epay, enabled: v })} />
@@ -175,7 +184,7 @@ export default function AdminSettingsPage() {
                 <Input
                   value={epay.gateway_url}
                   onChange={(e) => setEpay({ ...epay, gateway_url: e.target.value })}
-                  placeholder="https://pay.example.com"
+                  placeholder="https://pay.thpvip.com"
                 />
               </div>
               <div className="space-y-1.5">
@@ -191,6 +200,22 @@ export default function AdminSettingsPage() {
                 />
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-6 pt-1 text-xs">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <Switch
+                  checked={epay.enable_alipay}
+                  onCheckedChange={(v) => setEpay({ ...epay, enable_alipay: v })}
+                />
+                <span>开放支付宝</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <Switch
+                  checked={epay.enable_wxpay}
+                  onCheckedChange={(v) => setEpay({ ...epay, enable_wxpay: v })}
+                />
+                <span className="text-muted-foreground">开放微信支付（对接 PerPay 请关闭）</span>
+              </label>
+            </div>
             <Button
               size="sm"
               className="h-8 text-xs"
@@ -199,11 +224,13 @@ export default function AdminSettingsPage() {
                   gateway_url: epay.gateway_url,
                   pid: epay.pid,
                   key: epay.key,
+                  enable_alipay: epay.enable_alipay ? "true" : "false",
+                  enable_wxpay: epay.enable_wxpay ? "true" : "false",
                 })
               }
             >
               <Save className="size-3.5 mr-1.5" />
-              加密保存易支付配置
+              加密保存易支付 / PerPay 配置
             </Button>
           </div>
 

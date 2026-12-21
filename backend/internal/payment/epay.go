@@ -13,9 +13,25 @@ import (
 )
 
 type EpayConfig struct {
-	GatewayURL string `json:"gateway_url"` // e.g. https://pay.example.com
-	PID        string `json:"pid"`
-	Key        string `json:"key"`
+	GatewayURL   string `json:"gateway_url"` // e.g. https://pay.example.com
+	PID          string `json:"pid"`
+	Key          string `json:"key"`
+	EnableAlipay string `json:"enable_alipay,omitempty"` // "true" | "false" (default true)
+	EnableWxpay  string `json:"enable_wxpay,omitempty"`  // "true" | "false" (default true)
+}
+
+func (c EpayConfig) EnabledChannels() []string {
+	var channels []string
+	if strings.ToLower(strings.TrimSpace(c.EnableAlipay)) != "false" {
+		channels = append(channels, "alipay")
+	}
+	if strings.ToLower(strings.TrimSpace(c.EnableWxpay)) != "false" {
+		channels = append(channels, "wxpay")
+	}
+	if len(channels) == 0 {
+		return []string{"alipay"}
+	}
+	return channels
 }
 
 type EpayProvider struct {

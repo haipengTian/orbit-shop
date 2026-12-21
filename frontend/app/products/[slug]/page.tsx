@@ -165,7 +165,7 @@ function ProductDetailInner() {
     }
   }
 
-  async function checkPaidStatus() {
+  async function checkPaidStatus(silent = false) {
     if (!createdOrder) return;
     try {
       const res = await apiRequest<{ orders: { order: ShopOrder; cdks: string[] }[] }>(
@@ -181,13 +181,28 @@ function ProductDetailInner() {
       const first = res.orders?.[0];
       if (first?.order.status === "delivered" && first.cdks?.length) {
         setDeliveredCDKs(first.cdks);
-      } else {
-        toast.info("暂未收到付款确认，请完成支付后再次点击检查");
+        toast.success("已收到付款确认，CDK 卡密已自动发放！");
+        loadProduct();
+      } else if (!silent) {
+        toast.info("暂未收到付款确认，请完成支付后稍候或再次点击检查");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "查询状态失败");
+      if (!silent) {
+        toast.error(err instanceof Error ? err.message : "查询状态失败");
+      }
     }
   }
+
+  useEffect(() => {
+    if (!createdOrder || deliveredCDKs.length > 0 || createdOrder.payment.mode === "mock") {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void checkPaidStatus(true);
+    }, 3000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createdOrder, deliveredCDKs.length]);
 
   const stock = product?.stock ?? 0;
   const outOfStock = stock <= 0 && product?.stock_mode !== "auto_generate";
@@ -432,7 +447,7 @@ function ProductDetailInner() {
                           <Button
                             variant="outline"
                             className="h-9 rounded-full px-5 text-xs cursor-pointer shadow-none"
-                            onClick={checkPaidStatus}
+                            onClick={() => void checkPaidStatus(false)}
                           >
                             我已完成支付，获取 CDK
                           </Button>

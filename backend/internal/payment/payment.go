@@ -110,6 +110,14 @@ func (m *Manager) ListEnabledPublic() ([]map[string]any, error) {
 		switch c.Provider {
 		case "epay":
 			channels = []string{"alipay", "wxpay"}
+			if c.ConfigEnc != "" {
+				if plain, err := crypto.DecryptAESGCM(m.masterKey, c.ConfigEnc); err == nil {
+					var ec EpayConfig
+					if json.Unmarshal(plain, &ec) == nil {
+						channels = ec.EnabledChannels()
+					}
+				}
+			}
 		case "alipay_f2f":
 			channels = []string{"alipay"}
 		case "manual_mock":
