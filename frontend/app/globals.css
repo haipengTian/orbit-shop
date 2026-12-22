@@ -194,3 +194,20 @@
     100% { transform: rotate(0deg); }
   }
 }
+
+/* Prevent browser password/autofill managers from turning dark obsidian inputs bright white */
+.obsidian-scope {
+  color-scheme: dark;
+}
+
+.obsidian-scope input:-webkit-autofill,
+.obsidian-scope input:-webkit-autofill:hover,
+.obsidian-scope input:-webkit-autofill:focus,
+.obsidian-scope textarea:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px #07090d inset !important;
+  box-shadow: 0 0 0 1000px #07090d inset !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+  caret-color: #f4f4f5 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  transition: background-color 99999s ease-in-out 0s;
+}

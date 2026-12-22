@@ -13,6 +13,8 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  Lock,
+  Mail,
   Minus,
   Plus,
   RefreshCw,
@@ -26,7 +28,14 @@ import {
   StorefrontHeader,
 } from "@/components/shop/storefront-header";
 import { ProductCardArt } from "@/components/shop/product-card-art";
-import { SpotlightCard, TechBackdrop } from "@/components/shop/tech-primitives";
+import {
+  SpotlightCard,
+  TechBackdrop,
+  TechFieldError,
+  TECH_INPUT_CLASS,
+  TECH_INPUT_ERROR_CLASS,
+  isValidEmail,
+} from "@/components/shop/tech-primitives";
 import { formatMoney } from "@/components/admin/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -91,6 +100,11 @@ function ProductDetailInner() {
   const [quantity, setQuantity] = useState(1);
   const [buyerEmail, setBuyerEmail] = useState("");
   const [queryPassword, setQueryPassword] = useState("");
+  const [formErrors, setFormErrors] = useState<{
+    buyerEmail?: string;
+    queryPassword?: string;
+    channel?: string;
+  }>({});
   const [selectedProvider, setSelectedProvider] = useState("");
   const [selectedChannel, setSelectedChannel] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -140,10 +154,29 @@ function ProductDetailInner() {
   async function submitOrder(e: React.FormEvent) {
     e.preventDefault();
     if (!product) return;
+    const trimmedEmail = buyerEmail.trim();
+    const trimmedPwd = queryPassword.trim();
+    const nextErrors: typeof formErrors = {};
+
+    if (!trimmedEmail) {
+      nextErrors.buyerEmail = "请填写接收邮箱";
+    } else if (!isValidEmail(trimmedEmail)) {
+      nextErrors.buyerEmail = "请输入正确的邮箱格式（如 name@example.com）";
+    }
+    if (!trimmedPwd) {
+      nextErrors.queryPassword = "请设置查单密码（至少 4 位）";
+    } else if (trimmedPwd.length < 4) {
+      nextErrors.queryPassword = "查单密码长度至少需要 4 位";
+    }
     if (!selectedProvider) {
-      toast.error("当前暂无已启用的支付渠道，请联系管理员在后台开启");
+      nextErrors.channel = "当前暂无已启用的支付渠道，请联系管理员开启";
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFormErrors(nextErrors);
       return;
     }
+
+    setFormErrors({});
     setSubmitting(true);
     try {
       const res = await apiRequest<CreatedOrderResp>("/api/v1/shop/orders", {
@@ -151,8 +184,8 @@ function ProductDetailInner() {
         body: JSON.stringify({
           product_id: product.id,
           quantity,
-          buyer_email: buyerEmail.trim(),
-          query_password: queryPassword.trim(),
+          buyer_email: trimmedEmail,
+          query_password: trimmedPwd,
           payment_provider: selectedProvider,
           payment_channel: selectedChannel,
         }),
@@ -231,7 +264,7 @@ function ProductDetailInner() {
   const saveAmount = origNum > priceNum ? Math.round(origNum - priceNum) : 0;
 
   return (
-    <div className="dark relative min-h-screen flex flex-col bg-[#050608] text-zinc-100 selection:bg-sky-400/25">
+    <div className="dark obsidian-scope relative min-h-screen flex flex-col bg-[#050608] text-zinc-100 selection:bg-sky-400/25">
       <TechBackdrop />
       <StorefrontHeader />
 
@@ -566,6 +599,8 @@ function ProductDetailInner() {
                       ) : (
                         <motion.form
                           key="form"
+                          noValidate
+                          autoComplete="off"
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -4 }}
@@ -593,26 +628,62 @@ function ProductDetailInner() {
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                             <div className="space-y-1.5">
-                              <Label className="text-xs text-zinc-300">接收邮箱 *</Label>
-                              <Input
-                                type="email"
-                                required
-                                value={buyerEmail}
-                                onChange={(e) => setBuyerEmail(e.target.value)}
-                                placeholder="name@example.com"
-                                className="h-9 text-xs bg-[#07090d] border-white/[0.1] text-white placeholder:text-zinc-500 focus-visible:border-white/30 shadow-none"
-                              />
+                              <Label htmlFor="checkout-email" className="text-xs text-zinc-300">
+                                接收邮箱 *
+                              </Label>
+                              <div className="relative">
+                                <Mail className="pointer-events-none size-3.5 text-zinc-500 absolute left-3 top-3" />
+                                <Input
+                                  id="checkout-email"
+                                  name="checkout_buyer_email"
+                                  type="text"
+                                  inputMode="email"
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  value={buyerEmail}
+                                  onChange={(e) => {
+                                    setBuyerEmail(e.target.value);
+                                    if (formErrors.buyerEmail) {
+                                      setFormErrors((prev) => ({ ...prev, buyerEmail: undefined }));
+                                    }
+                                  }}
+                                  placeholder="name@example.com"
+                                  className={cn(
+                                    TECH_INPUT_CLASS,
+                                    "pl-9",
+                                    formErrors.buyerEmail && TECH_INPUT_ERROR_CLASS
+                                  )}
+                                />
+                              </div>
+                              <TechFieldError message={formErrors.buyerEmail} />
                             </div>
                             <div className="space-y-1.5">
-                              <Label className="text-xs text-zinc-300">查单密码（至少 4 位）*</Label>
-                              <Input
-                                required
-                                minLength={4}
-                                value={queryPassword}
-                                onChange={(e) => setQueryPassword(e.target.value)}
-                                placeholder="牢记以便随时找回卡密"
-                                className="h-9 text-xs bg-[#07090d] border-white/[0.1] text-white placeholder:text-zinc-500 focus-visible:border-white/30 shadow-none"
-                              />
+                              <Label htmlFor="checkout-secret" className="text-xs text-zinc-300">
+                                查单密码（至少 4 位）*
+                              </Label>
+                              <div className="relative">
+                                <Lock className="pointer-events-none size-3.5 text-zinc-500 absolute left-3 top-3" />
+                                <Input
+                                  id="checkout-secret"
+                                  name="checkout_query_secret"
+                                  type="text"
+                                  autoComplete="off"
+                                  value={queryPassword}
+                                  onChange={(e) => {
+                                    setQueryPassword(e.target.value);
+                                    if (formErrors.queryPassword) {
+                                      setFormErrors((prev) => ({ ...prev, queryPassword: undefined }));
+                                    }
+                                  }}
+                                  placeholder="牢记以便随时找回卡密"
+                                  className={cn(
+                                    TECH_INPUT_CLASS,
+                                    "pl-9",
+                                    formErrors.queryPassword && TECH_INPUT_ERROR_CLASS
+                                  )}
+                                />
+                              </div>
+                              <TechFieldError message={formErrors.queryPassword} />
                             </div>
                           </div>
 
@@ -624,7 +695,7 @@ function ProductDetailInner() {
                                   type="button"
                                   variant="outline"
                                   size="icon"
-                                  className="size-9 shrink-0 border-white/[0.1] bg-[#07090d] text-zinc-200 hover:bg-white/[0.08] shadow-none cursor-pointer"
+                                  className="size-10 rounded-xl shrink-0 border-white/[0.1] bg-[#07090d] text-zinc-200 hover:bg-white/[0.08] shadow-none cursor-pointer"
                                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                                 >
                                   <Minus className="size-3.5" />
@@ -637,13 +708,13 @@ function ProductDetailInner() {
                                   onChange={(e) =>
                                     setQuantity(Math.max(1, Math.min(20, Number(e.target.value) || 1)))
                                   }
-                                  className="h-9 text-center font-mono text-xs bg-[#07090d] border-white/[0.1] text-white shadow-none tabular-nums"
+                                  className={cn(TECH_INPUT_CLASS, "text-center font-mono tabular-nums")}
                                 />
                                 <Button
                                   type="button"
                                   variant="outline"
                                   size="icon"
-                                  className="size-9 shrink-0 border-white/[0.1] bg-[#07090d] text-zinc-200 hover:bg-white/[0.08] shadow-none cursor-pointer"
+                                  className="size-10 rounded-xl shrink-0 border-white/[0.1] bg-[#07090d] text-zinc-200 hover:bg-white/[0.08] shadow-none cursor-pointer"
                                   onClick={() => setQuantity((q) => Math.min(20, q + 1))}
                                 >
                                   <Plus className="size-3.5" />
@@ -662,18 +733,21 @@ function ProductDetailInner() {
                                   const [p, ch] = v.split(":");
                                   setSelectedProvider(p);
                                   setSelectedChannel(ch);
+                                  if (formErrors.channel) {
+                                    setFormErrors((prev) => ({ ...prev, channel: undefined }));
+                                  }
                                 }}
                               >
-                                <SelectTrigger className="w-full h-9 text-xs bg-[#07090d] border-white/[0.1] text-white shadow-none">
+                                <SelectTrigger className="w-full h-10 rounded-xl text-xs bg-[#07090d] border-white/[0.1] text-white shadow-none focus:border-sky-400/55 focus:ring-2 focus:ring-sky-400/15">
                                   <SelectValue placeholder="选择支付方式" />
                                 </SelectTrigger>
-                                <SelectContent className="bg-[#0e1118] text-zinc-100 border-white/[0.12]">
+                                <SelectContent className="rounded-xl bg-[#0e1118] text-zinc-100 border-white/[0.12]">
                                   {channels.flatMap((g) =>
                                     g.channels.map((ch) => (
                                       <SelectItem
                                         key={`${g.provider}:${ch}`}
                                         value={`${g.provider}:${ch}`}
-                                        className="focus:bg-white/[0.1] focus:text-white"
+                                        className="rounded-lg focus:bg-white/[0.1] focus:text-white"
                                       >
                                         {formatPaymentOption(g.provider, ch, g.display_name)}
                                       </SelectItem>
@@ -681,6 +755,7 @@ function ProductDetailInner() {
                                   )}
                                 </SelectContent>
                               </Select>
+                              <TechFieldError message={formErrors.channel} />
                             </div>
                           </div>
 

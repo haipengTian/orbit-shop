@@ -1,7 +1,34 @@
 "use client";
 
 import * as React from "react";
+import { AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isValidEmail(val: string): boolean {
+  return EMAIL_REGEX.test(val.trim());
+}
+
+export const TECH_INPUT_CLASS =
+  "h-10 rounded-xl bg-[#07090d] border border-white/[0.1] text-xs text-zinc-100 placeholder:text-zinc-500 shadow-none transition-all focus-visible:outline-none focus-visible:border-sky-400/55 focus-visible:ring-2 focus-visible:ring-sky-400/15";
+
+export const TECH_INPUT_ERROR_CLASS =
+  "border-rose-400/60 bg-rose-500/[0.04] focus-visible:border-rose-400/80 focus-visible:ring-rose-400/20";
+
+/** Obsidian-styled inline field validation message replacing native white browser popups */
+export function TechFieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return (
+    <div
+      role="alert"
+      className="flex items-center gap-1.5 rounded-lg border border-rose-400/25 bg-rose-500/[0.08] px-2.5 py-1.5 text-[11px] leading-snug text-rose-200 animate-in fade-in-0 slide-in-from-top-1 duration-150"
+    >
+      <AlertCircle className="size-3.5 shrink-0 text-rose-400" />
+      <span>{message}</span>
+    </div>
+  );
+}
 
 /**
  * Linear / Vercel Obsidian Architectural Backdrop:

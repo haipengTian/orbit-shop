@@ -7,7 +7,12 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Copy,
+  Eye,
+  EyeOff,
+  Hash,
   KeyRound,
+  Lock,
+  Mail,
   Search,
   ShieldCheck,
 } from "lucide-react";
@@ -17,11 +22,19 @@ import {
   StorefrontFooter,
   StorefrontHeader,
 } from "@/components/shop/storefront-header";
-import { SpotlightCard, TechBackdrop } from "@/components/shop/tech-primitives";
+import {
+  SpotlightCard,
+  TechBackdrop,
+  TechFieldError,
+  TECH_INPUT_CLASS,
+  TECH_INPUT_ERROR_CLASS,
+  isValidEmail,
+} from "@/components/shop/tech-primitives";
 import { StatusBadge, formatMoney } from "@/components/admin/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 
 interface OrderResult {
   order: ShopOrder;
@@ -34,6 +47,13 @@ function OrdersLookupContent() {
   const [orderNo, setOrderNo] = useState(searchParams.get("order_no") || "");
   const [buyerEmail, setBuyerEmail] = useState("");
   const [queryPassword, setQueryPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{
+    orderNo?: string;
+    buyerEmail?: string;
+    queryPassword?: string;
+    form?: string;
+  }>({});
   const [results, setResults] = useState<OrderResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -99,37 +119,51 @@ function OrdersLookupContent() {
 
   async function handleQuery(e: React.FormEvent) {
     e.preventDefault();
-    if (!orderNo.trim() && !buyerEmail.trim()) {
-      toast.error("请输入订单号或下单邮箱");
+    const trimmedOrder = orderNo.trim();
+    const trimmedEmail = buyerEmail.trim();
+    const trimmedPwd = queryPassword.trim();
+    const nextErrors: typeof fieldErrors = {};
+
+    if (!trimmedOrder && !trimmedEmail) {
+      nextErrors.orderNo = "请至少填写「订单号」或「下单邮箱」其中一项";
+    } else if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+      nextErrors.buyerEmail = "请输入完整的邮箱地址（例如 name@example.com）";
+    }
+    if (!trimmedPwd) {
+      nextErrors.queryPassword = "请输入下单时设置的查单密码";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
-    if (!queryPassword.trim()) {
-      toast.error("请输入下单时填写的查单密码");
-      return;
-    }
+
+    setFieldErrors({});
     setLoading(true);
     setSearched(true);
     try {
       const res = await apiRequest<{ orders: OrderResult[] }>("/api/v1/shop/orders/query", {
         method: "POST",
         body: JSON.stringify({
-          order_no: orderNo.trim(),
-          buyer_email: buyerEmail.trim(),
-          query_password: queryPassword.trim(),
+          order_no: trimmedOrder,
+          buyer_email: trimmedEmail,
+          query_password: trimmedPwd,
         }),
       });
       setResults(res.orders || []);
       toast.success(`查询到 ${res.orders?.length || 0} 笔订单`);
     } catch (err) {
       setResults([]);
-      toast.error(err instanceof Error ? err.message : "未查到匹配订单");
+      const msg = err instanceof Error ? err.message : "未查到匹配订单，请核对凭证后重试";
+      setFieldErrors({ form: msg });
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="dark relative min-h-screen flex flex-col bg-[#050608] text-zinc-100 selection:bg-sky-400/25">
+    <div className="dark obsidian-scope relative min-h-screen flex flex-col bg-[#050608] text-zinc-100 selection:bg-sky-400/25">
       <TechBackdrop />
       <StorefrontHeader />
 
@@ -170,38 +204,113 @@ function OrdersLookupContent() {
               </p>
             </div>
 
-            <form onSubmit={handleQuery} className="space-y-4">
+            <form noValidate autoComplete="off" onSubmit={handleQuery} className="space-y-4">
               <div className="space-y-1.5">
-                <Label className="text-xs text-zinc-300">订单号（与邮箱二选一）</Label>
-                <Input
-                  value={orderNo}
-                  onChange={(e) => setOrderNo(e.target.value)}
-                  placeholder="ORD-2026..."
-                  className="h-9 font-mono text-xs bg-[#07090d] border-white/[0.1] text-white placeholder:text-zinc-500 focus-visible:border-white/30 shadow-none"
-                />
+                <Label htmlFor="lookup-order-no" className="text-xs text-zinc-300">
+                  订单号（与邮箱二选一）
+                </Label>
+                <div className="relative">
+                  <Hash className="pointer-events-none size-3.5 text-zinc-500 absolute left-3 top-3" />
+                  <Input
+                    id="lookup-order-no"
+                    name="lookup_order_no"
+                    autoComplete="off"
+                    value={orderNo}
+                    onChange={(e) => {
+                      setOrderNo(e.target.value);
+                      if (fieldErrors.orderNo || fieldErrors.form) {
+                        setFieldErrors((prev) => ({ ...prev, orderNo: undefined, form: undefined }));
+                      }
+                    }}
+                    placeholder="ORD-2026..."
+                    className={cn(
+                      TECH_INPUT_CLASS,
+                      "pl-9 font-mono",
+                      fieldErrors.orderNo && TECH_INPUT_ERROR_CLASS
+                    )}
+                  />
+                </div>
+                <TechFieldError message={fieldErrors.orderNo} />
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs text-zinc-300">下单邮箱</Label>
-                <Input
-                  type="email"
-                  value={buyerEmail}
-                  onChange={(e) => setBuyerEmail(e.target.value)}
-                  placeholder="name@example.com"
-                  className="h-9 text-xs bg-[#07090d] border-white/[0.1] text-white placeholder:text-zinc-500 focus-visible:border-white/30 shadow-none"
-                />
+                <Label htmlFor="lookup-buyer-email" className="text-xs text-zinc-300">
+                  下单邮箱
+                </Label>
+                <div className="relative">
+                  <Mail className="pointer-events-none size-3.5 text-zinc-500 absolute left-3 top-3" />
+                  <Input
+                    id="lookup-buyer-email"
+                    name="lookup_buyer_email"
+                    type="text"
+                    inputMode="email"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={buyerEmail}
+                    onChange={(e) => {
+                      setBuyerEmail(e.target.value);
+                      if (fieldErrors.buyerEmail || fieldErrors.orderNo || fieldErrors.form) {
+                        setFieldErrors((prev) => ({
+                          ...prev,
+                          buyerEmail: undefined,
+                          orderNo: undefined,
+                          form: undefined,
+                        }));
+                      }
+                    }}
+                    placeholder="name@example.com"
+                    className={cn(
+                      TECH_INPUT_CLASS,
+                      "pl-9",
+                      fieldErrors.buyerEmail && TECH_INPUT_ERROR_CLASS
+                    )}
+                  />
+                </div>
+                <TechFieldError message={fieldErrors.buyerEmail} />
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs text-zinc-300">查单密码 *</Label>
-                <Input
-                  type="password"
-                  value={queryPassword}
-                  onChange={(e) => setQueryPassword(e.target.value)}
-                  placeholder="下单时设置的验证密码"
-                  className="h-9 text-xs bg-[#07090d] border-white/[0.1] text-white placeholder:text-zinc-500 focus-visible:border-white/30 shadow-none"
-                />
+                <Label htmlFor="lookup-query-secret" className="text-xs text-zinc-300">
+                  查单密码 *
+                </Label>
+                <div className="relative">
+                  <Lock className="pointer-events-none size-3.5 text-zinc-500 absolute left-3 top-3" />
+                  <Input
+                    id="lookup-query-secret"
+                    name="lookup_query_secret"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    value={queryPassword}
+                    onChange={(e) => {
+                      setQueryPassword(e.target.value);
+                      if (fieldErrors.queryPassword || fieldErrors.form) {
+                        setFieldErrors((prev) => ({
+                          ...prev,
+                          queryPassword: undefined,
+                          form: undefined,
+                        }));
+                      }
+                    }}
+                    placeholder="下单时设置的验证密码"
+                    className={cn(
+                      TECH_INPUT_CLASS,
+                      "pl-9 pr-9",
+                      fieldErrors.queryPassword && TECH_INPUT_ERROR_CLASS
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "隐藏查单密码" : "显示查单密码"}
+                    className="absolute right-2.5 top-2.5 p-1 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </button>
+                </div>
+                <TechFieldError message={fieldErrors.queryPassword} />
               </div>
+
+              <TechFieldError message={fieldErrors.form} />
 
               <Button
                 type="submit"

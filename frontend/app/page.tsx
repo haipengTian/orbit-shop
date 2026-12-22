@@ -87,7 +87,7 @@ export default function StorefrontPage() {
   }, [products, category, search]);
 
   return (
-    <div className="dark relative min-h-screen flex flex-col bg-[#050608] text-zinc-100 selection:bg-sky-400/25">
+    <div className="dark obsidian-scope relative min-h-screen flex flex-col bg-[#050608] text-zinc-100 selection:bg-sky-400/25">
       <TechBackdrop />
       <StorefrontHeader search={search} onSearchChange={setSearch} showSearch />
 
