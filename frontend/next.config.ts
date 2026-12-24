@@ -5,6 +5,10 @@ const backendOrigin =
 
 const config: NextConfig = {
   reactCompiler: true,
+  experimental: {
+    // Allow long-running Orbitcard createSubscription / auto-open-card calls (up to 85s) through Next.js rewrites
+    proxyTimeout: 120_000,
+  },
   async rewrites() {
     return [
       {
