@@ -58,6 +58,8 @@ interface DashboardData {
     total_orders: number;
     delivered_orders: number;
     total_revenue_cny: string;
+    total_cost_cny?: string;
+    total_profit_cny?: string;
     available_cdks: number;
     used_cdks: number;
     active_pool_cards: number;
@@ -314,9 +316,9 @@ export default function AdminDashboardPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
             {
-              title: "商城累计收款",
+              title: "商城累计收款 / 预估盈利",
               value: `¥${formatMoney(data?.metrics.total_revenue_cny)}`,
-              sub: `已发货 ${data?.metrics.delivered_orders ?? 0} / 总订单 ${data?.metrics.total_orders ?? 0}`,
+              sub: `预估毛利 ¥${formatMoney(data?.metrics.total_profit_cny)} · 成本 ¥${formatMoney(data?.metrics.total_cost_cny)} · 已发 ${data?.metrics.delivered_orders ?? 0} 单`,
               icon: ShoppingBag,
               tint: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
               href: "/admin/orders",

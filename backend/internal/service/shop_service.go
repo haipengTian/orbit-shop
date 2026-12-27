@@ -158,6 +158,14 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 			return errors.New("商品价格配置无效")
 		}
 		totalAmount := unitPrice.Mul(decimal.NewFromInt(int64(in.Quantity))).StringFixed(2)
+		unitCostStr := ""
+		totalCostStr := ""
+		if strings.TrimSpace(prod.CostCNY) != "" {
+			if unitCost, cErr := decimal.NewFromString(strings.TrimSpace(prod.CostCNY)); cErr == nil && unitCost.GreaterThanOrEqual(decimal.Zero) {
+				unitCostStr = unitCost.StringFixed(2)
+				totalCostStr = unitCost.Mul(decimal.NewFromInt(int64(in.Quantity))).StringFixed(2)
+			}
+		}
 
 		var reservedIDs []uint
 		if prod.FulfillmentType != "proxy_ip" && prod.StockMode != "auto_generate" {
@@ -184,6 +192,8 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 			Quantity:          in.Quantity,
 			UnitPrice:         unitPrice.StringFixed(2),
 			TotalAmount:       totalAmount,
+			UnitCostCNY:       unitCostStr,
+			TotalCostCNY:      totalCostStr,
 			BuyerEmail:        in.BuyerEmail,
 			QueryPasswordHash: pwHash,
 			PaymentProvider:   provider.Name(),

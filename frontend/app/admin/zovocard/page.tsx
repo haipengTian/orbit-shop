@@ -438,11 +438,13 @@ export default function AdminZovoCardPage() {
     currentExpire: string;
   }>({ open: false, proxyId: 0, days: 30, price: 0, currentExpire: "" });
 
-  // Multi-product Direct Catalog
+  // Multi-product Direct Catalog & Proxy Pricing
   const [catalogEntries, setCatalogEntries] = useState<ZovoCatalogEntry[]>([]);
   const [catalogFilter, setCatalogFilter] = useState("all");
   const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [fxRateCNY, setFxRateCNY] = useState("7.30");
   const [customPricesCNY, setCustomPricesCNY] = useState<Record<string, string>>({});
+  const [proxyPricesCNY, setProxyPricesCNY] = useState<Record<string, string>>({});
   const [existingProductKeys, setExistingProductKeys] = useState<Set<string>>(new Set());
   const [publishingKey, setPublishingKey] = useState<string | null>(null);
 
@@ -770,9 +772,13 @@ export default function AdminZovoCardPage() {
     (r) => catalogFilter === "all" || r.product === catalogFilter
   );
 
+  const usdToCny = Math.max(1, Number(fxRateCNY) || 7.3);
+
   async function publishDirectPlan(row: CatalogRowItem) {
     const meta = PRODUCT_META[row.product] || PRODUCT_META.gpt;
-    const suggestedCNY = Math.max(15, Math.ceil((row.estUSD + row.serviceFeeUSD) * 7.6 * 1.25)).toFixed(2);
+    const totalCostUSD = row.estUSD + row.serviceFeeUSD;
+    const costCNY = (totalCostUSD * usdToCny).toFixed(2);
+    const suggestedCNY = Math.max(15, Math.ceil(totalCostUSD * usdToCny * 1.25)).toFixed(2);
     const saleCNY = (customPricesCNY[row.id] || suggestedCNY).trim();
     const requiredBal = Math.max(5, Math.ceil(row.estUSD + 1)).toFixed(2);
     const initCardAmt = Math.max(20, Math.ceil(row.estUSD + 2)).toFixed(2);
@@ -802,6 +808,7 @@ export default function AdminZovoCardPage() {
           plan_type: row.planKey,
           payment_region: row.region,
           payment_currency: row.currency,
+          cost_cny: costCNY,
           price_cny: saleCNY,
           original_price_cny: (Number(saleCNY) * 1.2).toFixed(2),
           card_mode: "pool_or_create",
@@ -820,7 +827,8 @@ export default function AdminZovoCardPage() {
           detail_markdown: `### ${meta.name} ${row.label} 充值说明\n\n购买成功后系统自动发放专属 CDK 卡密，前往激活控制台即可直充到您自己的账号。\n\n- **所需凭据**：${meta.credTip}\n- **续费说明**：${meta.autoCancel}\n- **售后保障**：若因凭据失效或临时风控导致充值未成功，卡密将自动解锁释放供您重试。`,
         }),
       });
-      toast.success(`已一键上架「${meta.name} ${row.label}」（售价 ¥${saleCNY}）`);
+      const profit = Number(saleCNY) - Number(costCNY);
+      toast.success(`已一键上架「${meta.name} ${row.label}」（成本 ¥${costCNY} · 售价 ¥${saleCNY} · 预计盈利 ${profit >= 0 ? "+" : ""}¥${profit.toFixed(2)}）`);
       setExistingProductKeys((prev) => new Set(prev).add(row.id));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "上架失败（可能已存在同 Slug 商品）");
@@ -830,7 +838,9 @@ export default function AdminZovoCardPage() {
   }
 
   async function publishProxyAsProduct(plan: ProxyPlan) {
-    const suggestedCNY = Math.max(15, Math.ceil(plan.price * 7.8 * 1.35)).toFixed(2);
+    const costCNY = (plan.price * usdToCny).toFixed(2);
+    const suggestedCNY = Math.max(15, Math.ceil(plan.price * usdToCny * 1.35)).toFixed(2);
+    const saleCNY = (proxyPricesCNY[plan.plan_key] || suggestedCNY).trim();
     try {
       await apiRequest("/api/v1/admin/products", {
         method: "POST",
@@ -849,8 +859,9 @@ export default function AdminZovoCardPage() {
           proxy_plan_key: plan.plan_key,
           proxy_isp_type: plan.isp_type,
           proxy_days: plan.days,
-          price_cny: suggestedCNY,
-          original_price_cny: (Number(suggestedCNY) * 1.25).toFixed(2),
+          cost_cny: costCNY,
+          price_cny: saleCNY,
+          original_price_cny: (Number(saleCNY) * 1.25).toFixed(2),
           stock_mode: "auto_generate",
           show_in_redeem: false,
           enabled: true,
@@ -858,7 +869,8 @@ export default function AdminZovoCardPage() {
           detail_markdown: `### 静态住宅家宽代理说明\n\n- **线路地区**：${plan.isp_location_cn}（${plan.isp_location}）\n- **有效期**：${plan.days} 天\n- **交付内容**：付款后自动采购并实时发放 **原始 IP** + **高速中转线路**，同时支持 HTTP / HTTPS / SOCKS5 协议。\n- **提取方式**：付款成功后在「订单查询」页凭下单邮箱与查单密码随时提取最新中转地址。`,
         }),
       });
-      toast.success(`已一键上架到商城（参考售价 ¥${suggestedCNY}，可在商品管理随时调价）`);
+      const profit = Number(saleCNY) - Number(costCNY);
+      toast.success(`已一键上架到商城（成本 ¥${costCNY} · 售价 ¥${saleCNY} · 预计盈利 ${profit >= 0 ? "+" : ""}¥${profit.toFixed(2)}）`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "上架失败（可能已存在同名商品）");
     }
@@ -1381,27 +1393,38 @@ export default function AdminZovoCardPage() {
                 );
               })}
             </div>
-            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={loadCatalog} disabled={loadingCatalog}>
-              <RefreshCw className={`size-3.5 mr-1.5 ${loadingCatalog ? "animate-spin" : ""}`} />
-              同步可售产品
-            </Button>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1 text-xs">
+                <span className="text-muted-foreground">核算汇率 1 USD = ¥</span>
+                <Input
+                  type="number"
+                  step="0.05"
+                  value={fxRateCNY}
+                  onChange={(e) => setFxRateCNY(e.target.value)}
+                  className="h-6 w-16 px-1.5 font-mono text-xs bg-background"
+                />
+              </div>
+              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={loadCatalog} disabled={loadingCatalog}>
+                <RefreshCw className={`size-3.5 mr-1.5 ${loadingCatalog ? "animate-spin" : ""}`} />
+                同步可售产品
+              </Button>
+            </div>
           </div>
 
           <DataTableFrame>
             <TableHeader className="bg-muted/30">
               <TableRow className="border-b border-dashed hover:bg-transparent">
                 <TableHead className="px-4 text-xs">产品线 / 套餐档位</TableHead>
-                <TableHead className="px-4 text-xs">Plan Key / 地区</TableHead>
-                <TableHead className="px-4 text-xs">参考成本 (USD)</TableHead>
-                <TableHead className="px-4 text-xs">API 服务费</TableHead>
+                <TableHead className="px-4 text-xs">成本价（含服务费）</TableHead>
                 <TableHead className="px-4 text-xs w-36">上架售价 (CNY)</TableHead>
+                <TableHead className="px-4 text-xs">单笔预估盈利</TableHead>
                 <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-32">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredCatalogRows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6}>
+                  <TableCell colSpan={5}>
                     <AdminEmptyState
                       icon={Sparkles}
                       title={loadingCatalog ? "正在拉取 ZovoCard 多产品实时目录..." : "该产品线暂未对当前账号开放"}
@@ -1412,8 +1435,13 @@ export default function AdminZovoCardPage() {
               ) : (
                 filteredCatalogRows.map((row) => {
                   const meta = PRODUCT_META[row.product] || PRODUCT_META.gpt;
-                  const suggested = Math.max(15, Math.ceil((row.estUSD + row.serviceFeeUSD) * 7.6 * 1.25)).toFixed(2);
+                  const totalCostUSD = row.estUSD + row.serviceFeeUSD;
+                  const costCNY = totalCostUSD * usdToCny;
+                  const suggested = Math.max(15, Math.ceil(costCNY * 1.25)).toFixed(2);
                   const val = customPricesCNY[row.id] ?? suggested;
+                  const saleNum = Number(val) || 0;
+                  const profitCNY = saleNum - costCNY;
+                  const marginPct = saleNum > 0 ? (profitCNY / saleNum) * 100 : 0;
                   const alreadyListed = existingProductKeys.has(row.id);
                   return (
                     <TableRow key={row.id} className="border-dashed hover:bg-muted/40">
@@ -1424,15 +1452,15 @@ export default function AdminZovoCardPage() {
                           </Badge>
                           <span className="font-medium text-foreground">{row.label}</span>
                         </div>
+                        <div className="text-[11px] text-muted-foreground font-mono mt-0.5">
+                          {row.planKey} · {row.region}/{row.currency}
+                        </div>
                       </TableCell>
-                      <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
-                        {row.planKey} · {row.region}/{row.currency}
-                      </TableCell>
-                      <TableCell className="px-4 py-2.5 font-mono text-xs font-semibold tabular-nums">
-                        ≈ ${formatMoney(row.estUSD)}
-                      </TableCell>
-                      <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground tabular-nums">
-                        ${formatMoney(row.serviceFeeUSD)}
+                      <TableCell className="px-4 py-2.5 font-mono text-xs tabular-nums">
+                        <div className="font-semibold text-foreground">¥{costCNY.toFixed(2)}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          ${formatMoney(row.estUSD)} + 费 ${formatMoney(row.serviceFeeUSD)}
+                        </div>
                       </TableCell>
                       <TableCell className="px-4 py-2.5">
                         <Input
@@ -1444,6 +1472,20 @@ export default function AdminZovoCardPage() {
                           }
                           className="h-7 w-28 font-mono text-xs"
                         />
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs tabular-nums">
+                        <div
+                          className={`font-semibold ${
+                            profitCNY >= 0
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {profitCNY >= 0 ? "+" : ""}¥{profitCNY.toFixed(2)}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          毛利率 {marginPct.toFixed(1)}%
+                        </div>
                       </TableCell>
                       <DataTableActionCell>
                         {alreadyListed ? (
@@ -1694,10 +1736,10 @@ export default function AdminZovoCardPage() {
             <DataTableFrame>
               <TableHeader className="bg-muted/30">
                 <TableRow className="border-b border-dashed hover:bg-transparent">
-                  <TableHead className="px-4 text-xs">地区线路</TableHead>
-                  <TableHead className="px-4 text-xs">套餐 Key</TableHead>
-                  <TableHead className="px-4 text-xs">周期</TableHead>
-                  <TableHead className="px-4 text-xs">拿货成本 (USD)</TableHead>
+                  <TableHead className="px-4 text-xs">地区线路 / 周期</TableHead>
+                  <TableHead className="px-4 text-xs">成本价 (USD / CNY)</TableHead>
+                  <TableHead className="px-4 text-xs w-36">上架售价 (CNY)</TableHead>
+                  <TableHead className="px-4 text-xs">单笔预估盈利</TableHead>
                   <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-32">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -1709,25 +1751,61 @@ export default function AdminZovoCardPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  proxyPlans.slice(0, 50).map((pl) => (
-                    <TableRow key={pl.plan_key} className="border-dashed">
-                      <TableCell className="px-4 py-2 text-xs">
-                        <div className="font-medium">{pl.isp_location_cn}</div>
-                        <div className="text-[11px] text-muted-foreground">{pl.isp_location}</div>
-                      </TableCell>
-                      <TableCell className="px-4 py-2 font-mono text-xs">{pl.plan_key}</TableCell>
-                      <TableCell className="px-4 py-2 font-mono text-xs">{pl.days} 天</TableCell>
-                      <TableCell className="px-4 py-2 font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                        ${formatMoney(pl.price)}
-                      </TableCell>
-                      <DataTableActionCell>
-                        <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => publishProxyAsProduct(pl)}>
-                          <ShoppingBag className="size-3 mr-1" />
-                          一键上架
-                        </Button>
-                      </DataTableActionCell>
-                    </TableRow>
-                  ))
+                  proxyPlans.slice(0, 50).map((pl) => {
+                    const costCNY = pl.price * usdToCny;
+                    const suggested = Math.max(15, Math.ceil(costCNY * 1.35)).toFixed(2);
+                    const val = proxyPricesCNY[pl.plan_key] ?? suggested;
+                    const saleNum = Number(val) || 0;
+                    const profitCNY = saleNum - costCNY;
+                    const marginPct = saleNum > 0 ? (profitCNY / saleNum) * 100 : 0;
+                    return (
+                      <TableRow key={pl.plan_key} className="border-dashed">
+                        <TableCell className="px-4 py-2 text-xs">
+                          <div className="font-medium">
+                            {pl.isp_location_cn} <span className="font-mono text-muted-foreground">({pl.days}天)</span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground font-mono">
+                            {pl.plan_key} · {pl.isp_location}
+                          </div>
+                        </TableCell>
+                        <TableCell className="px-4 py-2 font-mono text-xs tabular-nums">
+                          <div className="font-semibold text-foreground">¥{costCNY.toFixed(2)}</div>
+                          <div className="text-[11px] text-muted-foreground">${formatMoney(pl.price)}</div>
+                        </TableCell>
+                        <TableCell className="px-4 py-2">
+                          <Input
+                            type="number"
+                            step="1"
+                            value={val}
+                            onChange={(e) =>
+                              setProxyPricesCNY((prev) => ({ ...prev, [pl.plan_key]: e.target.value }))
+                            }
+                            className="h-7 w-28 font-mono text-xs"
+                          />
+                        </TableCell>
+                        <TableCell className="px-4 py-2 font-mono text-xs tabular-nums">
+                          <div
+                            className={`font-semibold ${
+                              profitCNY >= 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {profitCNY >= 0 ? "+" : ""}¥{profitCNY.toFixed(2)}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            毛利率 {marginPct.toFixed(1)}%
+                          </div>
+                        </TableCell>
+                        <DataTableActionCell>
+                          <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => publishProxyAsProduct(pl)}>
+                            <ShoppingBag className="size-3 mr-1" />
+                            一键上架
+                          </Button>
+                        </DataTableActionCell>
+                      </TableRow>
+                    );
+                  })
                 )}
               </TableBody>
             </DataTableFrame>

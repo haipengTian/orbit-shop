@@ -71,6 +71,7 @@ const emptyProduct: Partial<Product> = {
   proxy_days: 30,
   no_auto_card_switch: false,
   price_cny: "115.00",
+  cost_cny: "",
   original_price_cny: "145.00",
   card_mode: "pool_or_create",
   orbit_product_code: "",
@@ -207,7 +208,7 @@ export default function AdminProductsPage() {
         <TableHeader className="bg-muted/30">
           <TableRow className="border-b border-dashed hover:bg-transparent">
             <TableHead className="px-4 text-xs">商品标题 / 兑换档位</TableHead>
-            <TableHead className="px-4 text-xs">商城售价</TableHead>
+            <TableHead className="px-4 text-xs">成本价 / 上架售价 / 单笔盈利</TableHead>
             <TableHead className="px-4 text-xs">上游套餐 / 地区</TableHead>
             <TableHead className="px-4 text-xs">选卡策略</TableHead>
             <TableHead className="px-4 text-xs">库存 / 已售</TableHead>
@@ -235,8 +236,36 @@ export default function AdminProductsPage() {
                     </span>
                   </div>
                 </TableCell>
-                <TableCell className="px-4 py-3 font-mono text-xs font-semibold tabular-nums">
-                  ¥{formatMoney(p.price_cny)}
+                <TableCell className="px-4 py-3 font-mono text-xs tabular-nums">
+                  {(() => {
+                    const sale = Number(p.price_cny || 0);
+                    const hasCost = p.cost_cny !== undefined && p.cost_cny !== null && String(p.cost_cny).trim() !== "";
+                    const cost = hasCost ? Number(p.cost_cny) : NaN;
+                    const profit = hasCost && !Number.isNaN(cost) ? sale - cost : null;
+                    const margin = profit !== null && sale > 0 ? (profit / sale) * 100 : null;
+                    return (
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-foreground">售价 ¥{formatMoney(sale)}</span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {hasCost ? `成本 ¥${formatMoney(cost)}` : "未设成本"}
+                          </span>
+                        </div>
+                        {profit !== null && (
+                          <div
+                            className={`text-[11px] font-medium ${
+                              profit >= 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            盈利 {profit >= 0 ? "+" : ""}¥{profit.toFixed(2)}
+                            {margin !== null ? ` (${margin.toFixed(1)}%)` : ""}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </TableCell>
                 <TableCell className="px-4 py-3 text-xs">
                   <div className="flex items-center gap-1.5">
@@ -341,7 +370,36 @@ export default function AdminProductsPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">商城售价 (CNY)</Label>
+                <Label className="text-xs">成本价 (CNY，用于核算盈利)</Label>
+                <Input
+                  value={editing.cost_cny || ""}
+                  onChange={(e) => setEditing({ ...editing, cost_cny: e.target.value })}
+                  placeholder="如 112.00（留空则不核算）"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs flex items-center justify-between">
+                  <span>商城上架售价 (CNY)</span>
+                  {(() => {
+                    const sale = Number(editing.price_cny || 0);
+                    const hasCost = editing.cost_cny !== undefined && String(editing.cost_cny).trim() !== "";
+                    const cost = hasCost ? Number(editing.cost_cny) : NaN;
+                    if (!hasCost || Number.isNaN(cost) || Number.isNaN(sale)) return null;
+                    const profit = sale - cost;
+                    const margin = sale > 0 ? (profit / sale) * 100 : 0;
+                    return (
+                      <span
+                        className={`font-mono text-[11px] font-semibold ${
+                          profit >= 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        盈利 {profit >= 0 ? "+" : ""}¥{profit.toFixed(2)} ({margin.toFixed(1)}%)
+                      </span>
+                    );
+                  })()}
+                </Label>
                 <Input
                   value={editing.price_cny || ""}
                   onChange={(e) => setEditing({ ...editing, price_cny: e.target.value })}

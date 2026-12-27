@@ -70,6 +70,7 @@ export interface Product {
   proxy_days?: number;
   no_auto_card_switch?: boolean;
   price_cny: string;
+  cost_cny?: string;
   original_price_cny: string;
   card_mode: string;
   orbit_product_code: string;
@@ -102,6 +103,8 @@ export interface ShopOrder {
   quantity: number;
   unit_price: string;
   total_amount: string;
+  unit_cost_cny?: string;
+  total_cost_cny?: string;
   buyer_email: string;
   payment_provider: string;
   payment_channel: string;

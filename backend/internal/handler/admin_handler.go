@@ -137,12 +137,31 @@ func (h *AdminHandler) DashboardOverview(c *gin.Context) {
 
 	var paidOrders []model.ShopOrder
 	h.db.Where("status IN ?", []string{"paid", "delivered"}).Find(&paidOrders)
+	var allProds []model.Product
+	h.db.Unscoped().Find(&allProds)
+	prodCostMap := make(map[uint]decimal.Decimal, len(allProds))
+	for _, p := range allProds {
+		if d, err := decimal.NewFromString(strings.TrimSpace(p.CostCNY)); err == nil && d.GreaterThan(decimal.Zero) {
+			prodCostMap[p.ID] = d
+		}
+	}
 	revenue := decimal.Zero
+	totalCost := decimal.Zero
 	for _, o := range paidOrders {
 		if d, err := decimal.NewFromString(o.TotalAmount); err == nil {
 			revenue = revenue.Add(d)
 		}
+		if strings.TrimSpace(o.TotalCostCNY) != "" {
+			if c, err := decimal.NewFromString(strings.TrimSpace(o.TotalCostCNY)); err == nil {
+				totalCost = totalCost.Add(c)
+				continue
+			}
+		}
+		if unitC, ok := prodCostMap[o.ProductID]; ok {
+			totalCost = totalCost.Add(unitC.Mul(decimal.NewFromInt(int64(o.Quantity))))
+		}
 	}
+	totalProfit := revenue.Sub(totalCost)
 
 	var balance *orbitcard.AccountBalance
 	var balanceErr string
@@ -212,6 +231,8 @@ func (h *AdminHandler) DashboardOverview(c *gin.Context) {
 			"total_orders":       totalOrders,
 			"delivered_orders":   deliveredOrders,
 			"total_revenue_cny":  revenue.StringFixed(2),
+			"total_cost_cny":     totalCost.StringFixed(2),
+			"total_profit_cny":   totalProfit.StringFixed(2),
 			"available_cdks":     availableCDKs,
 			"used_cdks":          usedCDKs,
 			"active_pool_cards":  activePoolCards,
@@ -544,6 +565,13 @@ func (h *AdminHandler) UpsertProduct(c *gin.Context) {
 	if _, err := decimal.NewFromString(in.PriceCNY); err != nil {
 		errJSON(c, http.StatusBadRequest, "商品价格必须为有效数字字符串")
 		return
+	}
+	if strings.TrimSpace(in.CostCNY) != "" {
+		if d, err := decimal.NewFromString(strings.TrimSpace(in.CostCNY)); err != nil || d.IsNegative() {
+			errJSON(c, http.StatusBadRequest, "商品成本价必须为非负数字")
+			return
+		}
+		in.CostCNY = strings.TrimSpace(in.CostCNY)
 	}
 	if strings.TrimSpace(in.RequiredCardBalance) != "" {
 		if d, err := decimal.NewFromString(strings.TrimSpace(in.RequiredCardBalance)); err != nil || d.IsNegative() {
