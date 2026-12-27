@@ -11,6 +11,13 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "瓜皮发卡 · 数字卡密商城与 AI 订阅激活控制台",
   description: "瓜皮发卡 · 集客户端发卡商城、CDK 自助订阅激活控制台与 Orbitcard 资金卡务管理后台于一体的安全平台",
+  icons: {
+    icon: [
+      { url: "/brand-logo.png?v=3", type: "image/png" },
+    ],
+    shortcut: [{ url: "/brand-logo.png?v=3", type: "image/png" }],
+    apple: [{ url: "/brand-logo.png?v=3", type: "image/png" }],
+  },
 };
 
 export default function RootLayout({

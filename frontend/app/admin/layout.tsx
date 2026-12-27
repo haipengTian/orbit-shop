@@ -337,6 +337,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <div className="flex items-center gap-2.5 min-w-0">
               <SidebarTrigger className="md:hidden" />
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <img
+                  src="/brand-logo.png?v=3"
+                  alt=""
+                  aria-hidden="true"
+                  className="hidden sm:block size-5 rounded-md object-cover ring-1 ring-border/70 shrink-0"
+                />
                 <span className="hidden sm:inline">瓜皮发卡</span>
                 <span className="hidden sm:inline text-border">/</span>
                 <span className="text-sm font-medium text-foreground truncate">{currentLabel}</span>

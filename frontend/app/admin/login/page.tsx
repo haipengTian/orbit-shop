@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion } from "motion/react";
-import { ShieldCheck, Lock, User, ArrowRight, Store, Sparkles } from "lucide-react";
+import { Lock, User, ArrowRight, Store, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -56,9 +56,13 @@ export default function AdminLoginPage() {
           <motion.div
             whileHover={{ rotate: -6, scale: 1.06 }}
             transition={{ type: "spring", stiffness: 380, damping: 20 }}
-            className="h-12 w-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center border border-primary/20 shadow-xs"
+            className="h-14 w-14 rounded-2xl overflow-hidden border border-[#ebb975]/35 shadow-[0_0_24px_rgba(235,185,117,0.22)]"
           >
-            <ShieldCheck className="h-6 w-6" />
+            <img
+              src="/brand-logo.png?v=3"
+              alt="瓜皮发卡"
+              className="h-full w-full object-cover"
+            />
           </motion.div>
           <h1 className="text-2xl font-bold tracking-tight">瓜皮发卡 管理后台</h1>
           <p className="text-xs text-muted-foreground">
