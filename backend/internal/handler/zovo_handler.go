@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -413,6 +414,41 @@ func (h *ZovoHandler) DirectPlans(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json", []byte(`{"code":0,"msg":"ok","data":`+string(raw)+`}`))
+}
+
+// DirectCatalog fetches purchasable direct plans across all 8 ZovoCard products in parallel.
+func (h *ZovoHandler) DirectCatalog(c *gin.Context) {
+	if !h.zovo.IsConfigured() {
+		okJSON(c, gin.H{"configured": false, "products": []any{}})
+		return
+	}
+	targets := []string{"gemini", "claude", "grok", "nous", "opencode", "x", "devin", "gpt"}
+	type catalogEntry struct {
+		Product   string          `json:"product"`
+		Available bool            `json:"available"`
+		Error     string          `json:"error,omitempty"`
+		Data      json.RawMessage `json:"data,omitempty"`
+	}
+	results := make([]catalogEntry, len(targets))
+	var wg sync.WaitGroup
+	for i, prod := range targets {
+		wg.Add(1)
+		go func(idx int, p string) {
+			defer wg.Done()
+			raw, err := h.zovo.GetDirectPlans(c.Request.Context(), p)
+			if err != nil {
+				results[idx] = catalogEntry{Product: p, Available: false, Error: err.Error()}
+				return
+			}
+			results[idx] = catalogEntry{Product: p, Available: true, Data: raw}
+		}(i, prod)
+	}
+	wg.Wait()
+	okJSON(c, gin.H{
+		"configured": true,
+		"active_env": h.zovo.ActiveEnv(),
+		"products":   results,
+	})
 }
 
 func (h *ZovoHandler) DirectOrders(c *gin.Context) {

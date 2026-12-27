@@ -127,6 +127,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 				zovoGroup.GET("/cards/:id/openai-payments", zovoH.CardOpenAIPayments)
 				zovoGroup.GET("/transactions", zovoH.Transactions)
 				zovoGroup.GET("/direct/plans", zovoH.DirectPlans)
+				zovoGroup.GET("/direct/catalog", zovoH.DirectCatalog)
 				zovoGroup.GET("/direct/orders", zovoH.DirectOrders)
 				zovoGroup.GET("/direct/card-rules", zovoH.GetCardRules)
 				zovoGroup.PUT("/direct/card-rules", zovoH.UpdateCardRules)

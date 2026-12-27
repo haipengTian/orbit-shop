@@ -26,6 +26,7 @@ import {
   ShoppingBag,
   Database,
   ExternalLink,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -214,6 +215,154 @@ interface WebhookLogRow {
   created_at: string;
 }
 
+interface ZovoRegistryPlan {
+  key: string;
+  product: string;
+  label: string;
+  checkout_currency?: string;
+  checkout_amount_minor?: number;
+  service_fee_usd_minor?: number;
+  purchasable?: boolean;
+  is_credit?: boolean;
+}
+
+interface ZovoCatalogEntry {
+  product: string;
+  available: boolean;
+  error?: string;
+  data?: {
+    registry?: ZovoRegistryPlan[];
+    payment_regions?: {
+      country?: string;
+      code?: string;
+      currency?: string;
+      gemini_plans?: Record<string, { currency: string; amount_micros: number; usd_approx_minor: number }>;
+    }[];
+  };
+}
+
+interface CatalogRowItem {
+  id: string;
+  product: string;
+  planKey: string;
+  label: string;
+  currency: string;
+  region: string;
+  estUSD: number;
+  serviceFeeUSD: number;
+  purchasable: boolean;
+}
+
+const PRODUCT_META: Record<
+  string,
+  { name: string; category: string; accent: "emerald" | "blue" | "violet" | "amber"; prefix: string; credTip: string; autoCancel: string }
+> = {
+  gemini: {
+    name: "Google Gemini",
+    category: "Gemini",
+    accent: "blue",
+    prefix: "GEM",
+    credTip: "支持 Google 登录 Cookie JSON 或 `邮箱----密码`（开启 2FA 请用 `邮箱----密码----TOTP密钥`）",
+    autoCancel: "开通成功后自动取消续费，本期权益保留至到期。",
+  },
+  claude: {
+    name: "Claude AI",
+    category: "Claude",
+    accent: "amber",
+    prefix: "CLD",
+    credTip: "在兑换控制台粘贴 Claude 登录 Cookie 中的 `sessionKey`（以 `sk-ant-...` 开头）",
+    autoCancel: "请在 Claude 账号设置中按需管理自动续费。",
+  },
+  grok: {
+    name: "Grok (x.ai)",
+    category: "Grok",
+    accent: "violet",
+    prefix: "GRK",
+    credTip: "在兑换控制台粘贴 grok.com 的 `sso` Cookie 值（`eyJ...`）",
+    autoCancel: "开通成功后自动取消续费，避免次月意外扣款。",
+  },
+  nous: {
+    name: "Hermes (Nous)",
+    category: "Hermes",
+    accent: "emerald",
+    prefix: "HRM",
+    credTip: "支持含 `nas-session` 的 Cookie 串，或 `邮箱----收信链接`",
+    autoCancel: "开通成功后自动取消续费。",
+  },
+  opencode: {
+    name: "opencode.ai",
+    category: "opencode",
+    accent: "blue",
+    prefix: "OPC",
+    credTip: "粘贴 opencode.ai 登录 Cookie `__Host-console_session`（`st_...` 令牌）",
+    autoCancel: "开通成功后自动取消续费。",
+  },
+  x: {
+    name: "X Premium",
+    category: "X Premium",
+    accent: "violet",
+    prefix: "XPR",
+    credTip: "粘贴 x.com 登录 Cookie 中的 `auth_token`",
+    autoCancel: "请在 X 账号设置中管理自动续费。",
+  },
+  devin: {
+    name: "Devin AI",
+    category: "Devin",
+    accent: "emerald",
+    prefix: "DVN",
+    credTip: "支持 `邮箱----密码` 或 `auth1_...` 登录令牌",
+    autoCancel: "请在 Devin 账单设置中管理自动续费。",
+  },
+  gpt: {
+    name: "ChatGPT",
+    category: "AI 订阅",
+    accent: "emerald",
+    prefix: "GPT",
+    credTip: "粘贴 `chatgpt.com/api/auth/session` 完整 Session JSON（含 accessToken 与 statsigContext）",
+    autoCancel: "开通成功后自动取消续费。",
+  },
+};
+
+function estimatePlanUSD(product: string, plan: ZovoRegistryPlan, regions?: ZovoCatalogEntry["data"]): number {
+  const cur = (plan.checkout_currency || "USD").toUpperCase();
+  const minor = plan.checkout_amount_minor || 0;
+  if (product === "gemini" && regions?.payment_regions) {
+    const usReg = regions.payment_regions.find((r) => (r.country || r.code) === "US") || regions.payment_regions[0];
+    const gp = usReg?.gemini_plans?.[plan.key];
+    if (gp?.usd_approx_minor) return gp.usd_approx_minor / 100;
+  }
+  if (cur === "USD" && minor > 0) return minor / 100;
+  if (cur === "PHP" && minor > 0) return minor / 100 / 58.5;
+  if (cur === "JPY" && minor > 0) return minor / 155;
+  // Fallback catalog reference for known Gemini plans if registry omits checkout_amount_minor
+  const fallbackMap: Record<string, number> = {
+    ai_plus_monthly: 4.99,
+    ai_pro_monthly: 19.99,
+    ai_pro_yearly: 199.99,
+    ai_ultra_20tb_monthly: 99.99,
+    ai_ultra_monthly: 249.99,
+    hermes_plus: 20,
+    hermes_super: 100,
+    hermes_ultra: 200,
+    go: 10,
+    go_3mo: 28.5,
+    go_6mo: 55.5,
+    go_yr: 108,
+    go_plus: 40,
+    go_plus_3mo: 114,
+    go_plus_6mo: 222,
+    go_plus_yr: 432,
+    go_teams: 20,
+    plus: 16,
+    plus_half: 9,
+    plus_auto: 16,
+    pro_5x: 88,
+    pro_20x: 145,
+    pro_50x: 430,
+  };
+  return fallbackMap[plan.key] || 20;
+}
+
 function maskPAN(pan?: string): string {
   if (!pan) return "-";
   if (pan.includes("*")) return pan;
@@ -289,6 +438,14 @@ export default function AdminZovoCardPage() {
     currentExpire: string;
   }>({ open: false, proxyId: 0, days: 30, price: 0, currentExpire: "" });
 
+  // Multi-product Direct Catalog
+  const [catalogEntries, setCatalogEntries] = useState<ZovoCatalogEntry[]>([]);
+  const [catalogFilter, setCatalogFilter] = useState("all");
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [customPricesCNY, setCustomPricesCNY] = useState<Record<string, string>>({});
+  const [existingProductKeys, setExistingProductKeys] = useState<Set<string>>(new Set());
+  const [publishingKey, setPublishingKey] = useState<string | null>(null);
+
   // Webhooks & 3DS
   const [webhooks, setWebhooks] = useState<WebhookLogRow[]>([]);
   const [whFilter, setWhFilter] = useState("all");
@@ -358,6 +515,34 @@ export default function AdminZovoCardPage() {
     }
   }, [ispType]);
 
+  const loadCatalog = useCallback(async () => {
+    setLoadingCatalog(true);
+    try {
+      const [catRes, localRes] = await Promise.allSettled([
+        apiRequest<{ products?: ZovoCatalogEntry[] }>("/api/v1/admin/zovo/direct/catalog"),
+        apiRequest<{ list?: { upstream_provider?: string; service_code?: string; plan_type?: string }[] }>(
+          "/api/v1/admin/products"
+        ),
+      ]);
+      if (catRes.status === "fulfilled") {
+        setCatalogEntries(catRes.value.products || []);
+      }
+      if (localRes.status === "fulfilled") {
+        const set = new Set<string>();
+        (localRes.value.list || []).forEach((p) => {
+          if (p.upstream_provider === "zovocard") {
+            set.add(`${p.service_code}:${p.plan_type}`);
+          }
+        });
+        setExistingProductKeys(set);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "加载多产品目录失败");
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }, []);
+
   const loadWebhooks = useCallback(async () => {
     try {
       const res = await apiRequest<{ list: WebhookLogRow[] }>(
@@ -372,8 +557,10 @@ export default function AdminZovoCardPage() {
   useEffect(() => {
     loadConfigAndBalance();
     loadCardsAndPool(false);
+    loadProxy("0");
+    loadCatalog();
     loadWebhooks();
-  }, [loadConfigAndBalance, loadCardsAndPool, loadWebhooks]);
+  }, [loadConfigAndBalance, loadCardsAndPool, loadProxy, loadCatalog, loadWebhooks]);
 
   async function saveConfig(override?: Partial<ZovoConfigDTO>) {
     if (!cfg) return;
@@ -554,6 +741,91 @@ export default function AdminZovoCardPage() {
       loadCardsAndPool(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "入池失败");
+    }
+  }
+
+  const catalogRows: CatalogRowItem[] = catalogEntries.flatMap((entry) => {
+    if (!entry.available || !entry.data?.registry) return [];
+    return entry.data.registry
+      .filter((r) => r.purchasable !== false)
+      .map((r) => {
+        const isGPT = entry.product === "gpt";
+        const defaultRegion = isGPT ? "PH" : "US";
+        const defaultCur = isGPT ? "PHP" : (r.checkout_currency || "USD");
+        return {
+          id: `${entry.product}:${r.key}`,
+          product: entry.product,
+          planKey: r.key,
+          label: r.label || r.key,
+          currency: defaultCur,
+          region: defaultRegion,
+          estUSD: estimatePlanUSD(entry.product, r, entry.data),
+          serviceFeeUSD: (r.service_fee_usd_minor || 0) / 100,
+          purchasable: r.purchasable !== false,
+        };
+      });
+  });
+
+  const filteredCatalogRows = catalogRows.filter(
+    (r) => catalogFilter === "all" || r.product === catalogFilter
+  );
+
+  async function publishDirectPlan(row: CatalogRowItem) {
+    const meta = PRODUCT_META[row.product] || PRODUCT_META.gpt;
+    const suggestedCNY = Math.max(15, Math.ceil((row.estUSD + row.serviceFeeUSD) * 7.6 * 1.25)).toFixed(2);
+    const saleCNY = (customPricesCNY[row.id] || suggestedCNY).trim();
+    const requiredBal = Math.max(5, Math.ceil(row.estUSD + 1)).toFixed(2);
+    const initCardAmt = Math.max(20, Math.ceil(row.estUSD + 2)).toFixed(2);
+    const badgeShort = row.label
+      .replace(/^Google\s+AI\s+/i, "")
+      .replace(/^Claude\s+/i, "")
+      .replace(/^Grok\s+/i, "")
+      .replace(/^Hermes\s+/i, "")
+      .replace(/^opencode\s+/i, "")
+      .slice(0, 14);
+
+    setPublishingKey(row.id);
+    try {
+      await apiRequest("/api/v1/admin/products", {
+        method: "POST",
+        body: JSON.stringify({
+          title: `${meta.name} ${row.label} 自助直充`,
+          subtitle: `ZovoCard 官方直充通道 · 付款秒发卡密 · 极速激活本人账号`,
+          slug: `zovo-${row.product}-${row.planKey}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-"),
+          category: meta.category,
+          badge_text: "AI 直充",
+          accent_color: meta.accent,
+          plan_badge: badgeShort,
+          upstream_provider: "zovocard",
+          fulfillment_type: "subscription",
+          service_code: row.product,
+          plan_type: row.planKey,
+          payment_region: row.region,
+          payment_currency: row.currency,
+          price_cny: saleCNY,
+          original_price_cny: (Number(saleCNY) * 1.2).toFixed(2),
+          card_mode: "pool_or_create",
+          initial_card_amount: initCardAmt,
+          required_card_balance: requiredBal,
+          card_max_usage: 3,
+          single_use_card: false,
+          auto_recharge_card: true,
+          min_recharge_amount: "10.00",
+          reuse_account_card: true,
+          stock_mode: "auto_generate",
+          cdk_prefix: meta.prefix,
+          show_in_redeem: true,
+          enabled: true,
+          sort_order: 30,
+          detail_markdown: `### ${meta.name} ${row.label} 充值说明\n\n购买成功后系统自动发放专属 CDK 卡密，前往激活控制台即可直充到您自己的账号。\n\n- **所需凭据**：${meta.credTip}\n- **续费说明**：${meta.autoCancel}\n- **售后保障**：若因凭据失效或临时风控导致充值未成功，卡密将自动解锁释放供您重试。`,
+        }),
+      });
+      toast.success(`已一键上架「${meta.name} ${row.label}」（售价 ¥${saleCNY}）`);
+      setExistingProductKeys((prev) => new Set(prev).add(row.id));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "上架失败（可能已存在同 Slug 商品）");
+    } finally {
+      setPublishingKey(null);
     }
   }
 
@@ -744,13 +1016,17 @@ export default function AdminZovoCardPage() {
             <CreditCard className="size-3.5 mr-1.5" />
             卡务与卡池 ({cards.length})
           </TabsTrigger>
+          <TabsTrigger value="catalog" className={CREDIT_TAB_TRIGGER}>
+            <Sparkles className="size-3.5 mr-1.5" />
+            多产品一键上架 ({catalogRows.length})
+          </TabsTrigger>
           <TabsTrigger value="fx" className={CREDIT_TAB_TRIGGER}>
             <TrendingDown className="size-3.5 mr-1.5" />
             全球低价区与 BIN 汇率
           </TabsTrigger>
           <TabsTrigger value="proxy" className={CREDIT_TAB_TRIGGER}>
             <Wifi className="size-3.5 mr-1.5" />
-            静态家宽 IP ({proxyIPs.length})
+            静态家宽 IP (可售 {proxyPlans.length} / 已购 {proxyIPs.length})
           </TabsTrigger>
           <TabsTrigger value="webhooks" className={CREDIT_TAB_TRIGGER}>
             <Bell className="size-3.5 mr-1.5" />
@@ -1067,6 +1343,132 @@ export default function AdminZovoCardPage() {
               </TableBody>
             </DataTableFrame>
           </div>
+        </TabsContent>
+
+        {/* TAB: MULTI-PRODUCT DIRECT CATALOG 1-CLICK LISTING */}
+        <TabsContent value="catalog" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: "all", label: "全部" },
+                { key: "gemini", label: "Gemini" },
+                { key: "claude", label: "Claude" },
+                { key: "grok", label: "Grok" },
+                { key: "nous", label: "Hermes" },
+                { key: "opencode", label: "opencode" },
+                { key: "x", label: "X Premium" },
+                { key: "devin", label: "Devin" },
+                { key: "gpt", label: "ChatGPT" },
+              ].map((item) => {
+                const entry = catalogEntries.find((e) => e.product === item.key);
+                const disabled = item.key !== "all" && entry && !entry.available;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setCatalogFilter(item.key)}
+                    className={`px-3 py-1 rounded-full text-xs border transition-colors cursor-pointer ${
+                      catalogFilter === item.key
+                        ? "border-primary bg-primary text-primary-foreground font-medium"
+                        : disabled
+                          ? "border-border/50 bg-muted/30 text-muted-foreground/60"
+                          : "border-border bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {item.label}
+                    {disabled ? " (未开)" : ""}
+                  </button>
+                );
+              })}
+            </div>
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={loadCatalog} disabled={loadingCatalog}>
+              <RefreshCw className={`size-3.5 mr-1.5 ${loadingCatalog ? "animate-spin" : ""}`} />
+              同步可售产品
+            </Button>
+          </div>
+
+          <DataTableFrame>
+            <TableHeader className="bg-muted/30">
+              <TableRow className="border-b border-dashed hover:bg-transparent">
+                <TableHead className="px-4 text-xs">产品线 / 套餐档位</TableHead>
+                <TableHead className="px-4 text-xs">Plan Key / 地区</TableHead>
+                <TableHead className="px-4 text-xs">参考成本 (USD)</TableHead>
+                <TableHead className="px-4 text-xs">API 服务费</TableHead>
+                <TableHead className="px-4 text-xs w-36">上架售价 (CNY)</TableHead>
+                <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-32">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredCatalogRows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <AdminEmptyState
+                      icon={Sparkles}
+                      title={loadingCatalog ? "正在拉取 ZovoCard 多产品实时目录..." : "该产品线暂未对当前账号开放"}
+                      description="已开放的 Gemini、Claude、Grok、Hermes、opencode、X、Devin、ChatGPT 可售档位都会自动显示在这里，支持改价后一键上架到发卡商城。"
+                    />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filteredCatalogRows.map((row) => {
+                  const meta = PRODUCT_META[row.product] || PRODUCT_META.gpt;
+                  const suggested = Math.max(15, Math.ceil((row.estUSD + row.serviceFeeUSD) * 7.6 * 1.25)).toFixed(2);
+                  const val = customPricesCNY[row.id] ?? suggested;
+                  const alreadyListed = existingProductKeys.has(row.id);
+                  return (
+                    <TableRow key={row.id} className="border-dashed hover:bg-muted/40">
+                      <TableCell className="px-4 py-2.5 text-xs">
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline" className="text-[10px] font-mono">
+                            {meta.name}
+                          </Badge>
+                          <span className="font-medium text-foreground">{row.label}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                        {row.planKey} · {row.region}/{row.currency}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs font-semibold tabular-nums">
+                        ≈ ${formatMoney(row.estUSD)}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground tabular-nums">
+                        ${formatMoney(row.serviceFeeUSD)}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5">
+                        <Input
+                          type="number"
+                          step="1"
+                          value={val}
+                          onChange={(e) =>
+                            setCustomPricesCNY((prev) => ({ ...prev, [row.id]: e.target.value }))
+                          }
+                          className="h-7 w-28 font-mono text-xs"
+                        />
+                      </TableCell>
+                      <DataTableActionCell>
+                        {alreadyListed ? (
+                          <Badge variant="secondary" className="text-[11px] font-normal">
+                            已上架
+                          </Badge>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-[11px]"
+                            disabled={publishingKey === row.id}
+                            onClick={() => publishDirectPlan(row)}
+                          >
+                            <ShoppingBag className="size-3 mr-1" />
+                            {publishingKey === row.id ? "上架中..." : "一键上架"}
+                          </Button>
+                        )}
+                      </DataTableActionCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </DataTableFrame>
         </TabsContent>
 
         {/* TAB 3: GLOBAL GPT TAX-FREE PRICING & CARD BIN FX */}

@@ -27,6 +27,54 @@ export function GrokMark({ className }: { className?: string }) {
   );
 }
 
+/** 4-point Gemini star mark */
+function GeminiMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M12 2C12.8 7.6 16.4 11.2 22 12C16.4 12.8 12.8 16.4 12 22C11.2 16.4 7.6 12.8 2 12C7.6 11.2 11.2 7.6 12 2Z" />
+    </svg>
+  );
+}
+
+/** Anthropic / Claude radial burst mark */
+function ClaudeMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true" className={className}>
+      <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" />
+    </svg>
+  );
+}
+
+/** Terminal brackets mark for opencode / Devin */
+function CodeMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+      <path d="M8 7L3 12l5 5M16 7l5 5-5 5M13.5 5l-3 14" />
+    </svg>
+  );
+}
+
+/** Network globe mark for Static Residential Proxy IP */
+function ProxyMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true" className={className}>
+      <circle cx="12" cy="12" r="9" />
+      <ellipse cx="12" cy="12" rx="4" ry="9" />
+      <path d="M3 12h18M5 7.5h14M5 16.5h14" />
+    </svg>
+  );
+}
+
+/** Diamond crest mark for Hermes / X */
+function CrestMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" className={className}>
+      <path d="M12 3L20 12L12 21L4 12Z" />
+      <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+    </svg>
+  );
+}
+
 /** Subtle physical EMV chip engraving */
 function CardChipMark({ className }: { className?: string }) {
   return (
@@ -163,15 +211,37 @@ export function ProductCardArt({
 }) {
   const cardRef = React.useRef<HTMLDivElement>(null);
   const finish = FINISH_MAP[resolveFinish(accentColor)];
-  const isGrok = serviceCode === "grok";
+  const svc = (serviceCode || "chatgpt").toLowerCase();
+  const isProxy = svc === "proxy";
+  const brandInfo = (() => {
+    switch (svc) {
+      case "gemini":
+        return { org: "GOOGLE AI", name: "Gemini", Mark: GeminiMark };
+      case "claude":
+        return { org: "ANTHROPIC", name: "Claude", Mark: ClaudeMark };
+      case "grok":
+        return { org: "X.AI", name: "Grok", Mark: GrokMark };
+      case "nous":
+        return { org: "NOUS RESEARCH", name: "Hermes", Mark: CrestMark };
+      case "opencode":
+        return { org: "OPENCODE.AI", name: "opencode", Mark: CodeMark };
+      case "x":
+        return { org: "X PREMIUM", name: "X", Mark: CrestMark };
+      case "devin":
+        return { org: "COGNITION", name: "Devin", Mark: CodeMark };
+      case "proxy":
+        return { org: "STATIC ISP", name: "静态家宽", Mark: ProxyMark };
+      default:
+        return { org: "OPENAI", name: "ChatGPT", Mark: OpenAIMark };
+    }
+  })();
+
   const shortCode = (planBadge || planType || "PLUS")
     .replace(/^gpt-?/i, "")
     .replace(/^pro-?/i, "")
     .toUpperCase()
-    .slice(0, 6);
-  const displayTier = isGrok
-    ? `Grok ${planBadge || planType || ""}`
-    : `ChatGPT ${planBadge || planType || "Plus"}`;
+    .slice(0, 8);
+  const displayTier = `${brandInfo.name} ${planBadge || planType || "Plus"}`;
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = cardRef.current;
@@ -258,18 +328,14 @@ export function ProductCardArt({
         {/* Top Row: Authentic Brand Logo + Telemetry Region Pill */}
         <div className="relative z-10 flex items-center justify-between gap-2">
           <div className={cn("flex items-center gap-2", finish.logoColor)}>
-            {isGrok ? (
-              <GrokMark className={size === "lg" ? "size-7" : "size-5"} />
-            ) : (
-              <OpenAIMark className={size === "lg" ? "size-7" : "size-5"} />
-            )}
+            <brandInfo.Mark className={size === "lg" ? "size-7" : "size-5"} />
             <span
               className={cn(
                 "font-mono uppercase tracking-[0.18em] font-medium opacity-90",
                 size === "lg" ? "text-[11px]" : "text-[10px]"
               )}
             >
-              {isGrok ? "X.AI" : "OPENAI"}
+              {brandInfo.org}
             </span>
           </div>
 
@@ -281,7 +347,7 @@ export function ProductCardArt({
             )}
           >
             <span className={cn("size-1.5 rounded-full", finish.dotColor)} />
-            {paymentRegion ? `${paymentRegion} · ` : ""}CDK
+            {isProxy ? "ISP · IP" : paymentRegion ? `${paymentRegion} · CDK` : "DIRECT · CDK"}
           </span>
         </div>
 
@@ -317,7 +383,7 @@ export function ProductCardArt({
                 finish.metaColor
               )}
             >
-              {badgeText || "自助激活卡密"} · 一卡一充
+              {badgeText || (isProxy ? "独享原生线路" : "自助激活卡密")} · {isProxy ? "付款秒发" : "极速直充"}
             </div>
           </div>
 
