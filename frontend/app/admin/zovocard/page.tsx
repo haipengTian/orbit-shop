@@ -443,6 +443,9 @@ export default function AdminZovoCardPage() {
   const [catalogFilter, setCatalogFilter] = useState("all");
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [fxRateCNY, setFxRateCNY] = useState("7.30");
+  const [openCardFeeUSD, setOpenCardFeeUSD] = useState("1.50");
+  const [cardMaxUsesForCost, setCardMaxUsesForCost] = useState("3");
+  const [rechargeFeePct, setRechargeFeePct] = useState("0");
   const [customPricesCNY, setCustomPricesCNY] = useState<Record<string, string>>({});
   const [proxyPricesCNY, setProxyPricesCNY] = useState<Record<string, string>>({});
   const [existingProductKeys, setExistingProductKeys] = useState<Set<string>>(new Set());
@@ -520,11 +523,13 @@ export default function AdminZovoCardPage() {
   const loadCatalog = useCallback(async () => {
     setLoadingCatalog(true);
     try {
-      const [catRes, localRes] = await Promise.allSettled([
+      const [catRes, localRes, prodRes, fxRes] = await Promise.allSettled([
         apiRequest<{ products?: ZovoCatalogEntry[] }>("/api/v1/admin/zovo/direct/catalog"),
         apiRequest<{ list?: { upstream_provider?: string; service_code?: string; plan_type?: string }[] }>(
           "/api/v1/admin/products"
         ),
+        apiRequest<ZovoCardProduct[]>("/api/v1/admin/zovo/products"),
+        apiRequest<{ pricing?: { prices?: GPTPriceRow[] } }>("/api/v1/admin/zovo/pricing-fx"),
       ]);
       if (catRes.status === "fulfilled") {
         setCatalogEntries(catRes.value.products || []);
@@ -537,6 +542,19 @@ export default function AdminZovoCardPage() {
           }
         });
         setExistingProductKeys(set);
+      }
+      if (prodRes.status === "fulfilled" && prodRes.value?.length) {
+        setCardProducts(prodRes.value);
+        const gptAllowed = prodRes.value.filter((p) => !p.google_chatgpt_blocked);
+        const pool = gptAllowed.length > 0 ? gptAllowed : prodRes.value;
+        const cheapestCard = [...pool].sort((a, b) => (a.open_fee || 0) - (b.open_fee || 0))[0];
+        if (cheapestCard) {
+          setOpenCardFeeUSD(String(Number(cheapestCard.open_fee || 0).toFixed(2)));
+          setRechargeFeePct(String(Number((cheapestCard.recharge_fee || 0) * 100).toFixed(2)));
+        }
+      }
+      if (fxRes.status === "fulfilled" && fxRes.value.pricing?.prices?.length) {
+        setGptPrices(fxRes.value.pricing.prices);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "加载多产品目录失败");
@@ -746,22 +764,59 @@ export default function AdminZovoCardPage() {
     }
   }
 
+  const lowestGptPriceMap = (() => {
+    const map: Record<string, { usd: number; country: string; currency: string; bin: string }> = {};
+    for (const row of gptPrices) {
+      const usd = row.card_price?.usd_amount ?? row.usd_amount ?? 0;
+      if (usd <= 0) continue;
+      if (!map[row.plan] || usd < map[row.plan].usd) {
+        map[row.plan] = {
+          usd,
+          country: row.country_code,
+          currency: row.currency,
+          bin: row.card_price?.bin || "",
+        };
+      }
+    }
+    return map;
+  })();
+
   const catalogRows: CatalogRowItem[] = catalogEntries.flatMap((entry) => {
     if (!entry.available || !entry.data?.registry) return [];
     return entry.data.registry
       .filter((r) => r.purchasable !== false)
       .map((r) => {
         const isGPT = entry.product === "gpt";
-        const defaultRegion = isGPT ? "PH" : "US";
-        const defaultCur = isGPT ? "PHP" : (r.checkout_currency || "USD");
+        let region = isGPT ? "PH" : "US";
+        let currency = isGPT ? "PHP" : (r.checkout_currency || "USD");
+        let estUSD = estimatePlanUSD(entry.product, r, entry.data);
+
+        // Use real lowest global channel price for GPT plans when available
+        if (isGPT) {
+          const liveLow = lowestGptPriceMap[r.key];
+          if (liveLow) {
+            estUSD = liveLow.usd;
+            region = liveLow.country;
+            currency = liveLow.currency;
+          } else if (r.key === "plus_half" && lowestGptPriceMap.plus) {
+            estUSD = lowestGptPriceMap.plus.usd * 0.5;
+            region = lowestGptPriceMap.plus.country;
+            currency = lowestGptPriceMap.plus.currency;
+          } else if (r.key === "plus_auto" && lowestGptPriceMap.plus) {
+            estUSD = lowestGptPriceMap.plus.usd;
+            region = lowestGptPriceMap.plus.country;
+            currency = lowestGptPriceMap.plus.currency;
+          }
+        }
+
         return {
           id: `${entry.product}:${r.key}`,
           product: entry.product,
           planKey: r.key,
           label: r.label || r.key,
-          currency: defaultCur,
-          region: defaultRegion,
-          estUSD: estimatePlanUSD(entry.product, r, entry.data),
+          currency,
+          region,
+          estUSD,
           serviceFeeUSD: (r.service_fee_usd_minor || 0) / 100,
           purchasable: r.purchasable !== false,
         };
@@ -773,12 +828,25 @@ export default function AdminZovoCardPage() {
   );
 
   const usdToCny = Math.max(1, Number(fxRateCNY) || 7.3);
+  const openFeeNum = Math.max(0, Number(openCardFeeUSD) || 0);
+  const maxUsesNum = Math.max(1, Math.round(Number(cardMaxUsesForCost) || 3));
+  const amortizedOpenFeeUSD = openFeeNum / maxUsesNum;
+  const rechargeRate = Math.max(0, Number(rechargeFeePct) || 0) / 100;
+
+  function calcDirectCostBreakdown(row: CatalogRowItem) {
+    const planUSD = row.estUSD;
+    const rechargeFeeUSD = planUSD * rechargeRate;
+    const opFeeUSD = row.serviceFeeUSD;
+    const totalUSD = planUSD + amortizedOpenFeeUSD + rechargeFeeUSD + opFeeUSD;
+    const totalCNY = totalUSD * usdToCny;
+    return { planUSD, amortizedOpenFeeUSD, rechargeFeeUSD, opFeeUSD, totalUSD, totalCNY };
+  }
 
   async function publishDirectPlan(row: CatalogRowItem) {
     const meta = PRODUCT_META[row.product] || PRODUCT_META.gpt;
-    const totalCostUSD = row.estUSD + row.serviceFeeUSD;
-    const costCNY = (totalCostUSD * usdToCny).toFixed(2);
-    const suggestedCNY = Math.max(15, Math.ceil(totalCostUSD * usdToCny * 1.25)).toFixed(2);
+    const bd = calcDirectCostBreakdown(row);
+    const costCNY = bd.totalCNY.toFixed(2);
+    const suggestedCNY = Math.max(15, Math.ceil(bd.totalCNY * 1.25)).toFixed(2);
     const saleCNY = (customPricesCNY[row.id] || suggestedCNY).trim();
     const requiredBal = Math.max(5, Math.ceil(row.estUSD + 1)).toFixed(2);
     const initCardAmt = Math.max(20, Math.ceil(row.estUSD + 2)).toFixed(2);
@@ -814,8 +882,8 @@ export default function AdminZovoCardPage() {
           card_mode: "pool_or_create",
           initial_card_amount: initCardAmt,
           required_card_balance: requiredBal,
-          card_max_usage: 3,
-          single_use_card: false,
+          card_max_usage: maxUsesNum,
+          single_use_card: maxUsesNum === 1,
           auto_recharge_card: true,
           min_recharge_amount: "10.00",
           reuse_account_card: true,
@@ -1393,15 +1461,39 @@ export default function AdminZovoCardPage() {
                 );
               })}
             </div>
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1 text-xs">
-                <span className="text-muted-foreground">核算汇率 1 USD = ¥</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1 text-xs">
+                <span className="text-muted-foreground">开卡费 $</span>
+                <Input
+                  type="number"
+                  step="0.1"
+                  value={openCardFeeUSD}
+                  onChange={(e) => setOpenCardFeeUSD(e.target.value)}
+                  className="h-6 w-14 px-1.5 font-mono text-xs bg-background"
+                />
+                <span className="text-muted-foreground">÷ 每卡</span>
+                <Input
+                  type="number"
+                  min={1}
+                  value={cardMaxUsesForCost}
+                  onChange={(e) => setCardMaxUsesForCost(e.target.value)}
+                  className="h-6 w-12 px-1.5 font-mono text-xs bg-background"
+                />
+                <span className="text-muted-foreground">充 · 充卡费</span>
+                <Input
+                  type="number"
+                  step="0.1"
+                  value={rechargeFeePct}
+                  onChange={(e) => setRechargeFeePct(e.target.value)}
+                  className="h-6 w-14 px-1.5 font-mono text-xs bg-background"
+                />
+                <span className="text-muted-foreground">% · 1U=¥</span>
                 <Input
                   type="number"
                   step="0.05"
                   value={fxRateCNY}
                   onChange={(e) => setFxRateCNY(e.target.value)}
-                  className="h-6 w-16 px-1.5 font-mono text-xs bg-background"
+                  className="h-6 w-14 px-1.5 font-mono text-xs bg-background"
                 />
               </div>
               <Button variant="outline" size="sm" className="h-8 text-xs" onClick={loadCatalog} disabled={loadingCatalog}>
@@ -1411,11 +1503,16 @@ export default function AdminZovoCardPage() {
             </div>
           </div>
 
+          <div className="text-[11px] text-muted-foreground font-mono px-1">
+            成本公式 = 最低渠道套餐实付 + (开卡费 ${openFeeNum.toFixed(2)} ÷ {maxUsesNum}次 = ${amortizedOpenFeeUSD.toFixed(2)})
+            {rechargeRate > 0 ? ` + 套餐×${(rechargeRate * 100).toFixed(1)}%` : ""} + API操作费，再 × 汇率 {usdToCny.toFixed(2)}
+          </div>
+
           <DataTableFrame>
             <TableHeader className="bg-muted/30">
               <TableRow className="border-b border-dashed hover:bg-transparent">
                 <TableHead className="px-4 text-xs">产品线 / 套餐档位</TableHead>
-                <TableHead className="px-4 text-xs">成本价（含服务费）</TableHead>
+                <TableHead className="px-4 text-xs">真实成本价（套餐+开卡摊销+操作费）</TableHead>
                 <TableHead className="px-4 text-xs w-36">上架售价 (CNY)</TableHead>
                 <TableHead className="px-4 text-xs">单笔预估盈利</TableHead>
                 <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-32">操作</TableHead>
@@ -1435,12 +1532,11 @@ export default function AdminZovoCardPage() {
               ) : (
                 filteredCatalogRows.map((row) => {
                   const meta = PRODUCT_META[row.product] || PRODUCT_META.gpt;
-                  const totalCostUSD = row.estUSD + row.serviceFeeUSD;
-                  const costCNY = totalCostUSD * usdToCny;
-                  const suggested = Math.max(15, Math.ceil(costCNY * 1.25)).toFixed(2);
+                  const bd = calcDirectCostBreakdown(row);
+                  const suggested = Math.max(15, Math.ceil(bd.totalCNY * 1.25)).toFixed(2);
                   const val = customPricesCNY[row.id] ?? suggested;
                   const saleNum = Number(val) || 0;
-                  const profitCNY = saleNum - costCNY;
+                  const profitCNY = saleNum - bd.totalCNY;
                   const marginPct = saleNum > 0 ? (profitCNY / saleNum) * 100 : 0;
                   const alreadyListed = existingProductKeys.has(row.id);
                   return (
@@ -1457,9 +1553,15 @@ export default function AdminZovoCardPage() {
                         </div>
                       </TableCell>
                       <TableCell className="px-4 py-2.5 font-mono text-xs tabular-nums">
-                        <div className="font-semibold text-foreground">¥{costCNY.toFixed(2)}</div>
+                        <div className="font-semibold text-foreground">
+                          ¥{bd.totalCNY.toFixed(2)}{" "}
+                          <span className="text-[11px] font-normal text-muted-foreground">
+                            (${bd.totalUSD.toFixed(2)})
+                          </span>
+                        </div>
                         <div className="text-[11px] text-muted-foreground">
-                          ${formatMoney(row.estUSD)} + 费 ${formatMoney(row.serviceFeeUSD)}
+                          套餐 ${bd.planUSD.toFixed(2)} + 卡摊 ${bd.amortizedOpenFeeUSD.toFixed(2)}
+                          {bd.rechargeFeeUSD > 0 ? ` + 充费 $${bd.rechargeFeeUSD.toFixed(2)}` : ""} + 操作 ${bd.opFeeUSD.toFixed(2)}
                         </div>
                       </TableCell>
                       <TableCell className="px-4 py-2.5">
