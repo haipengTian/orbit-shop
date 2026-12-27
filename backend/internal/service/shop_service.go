@@ -53,7 +53,6 @@ type PublicProductDTO struct {
 	PriceCNY         string `json:"price_cny"`
 	OriginalPriceCNY string `json:"original_price_cny"`
 	StockMode        string `json:"stock_mode"`
-	SoldCount        int64  `json:"sold_count"`
 	DetailMarkdown   string `json:"detail_markdown"`
 	NoticeMarkdown   string `json:"notice_markdown"`
 	SupportMarkdown  string `json:"support_markdown"`
@@ -152,7 +151,6 @@ func (s *ShopService) attachStock(ctx context.Context, products []model.Product)
 			PriceCNY:         p.PriceCNY,
 			OriginalPriceCNY: p.OriginalPriceCNY,
 			StockMode:        p.StockMode,
-			SoldCount:        p.SoldCount,
 			DetailMarkdown:   sanitizePublicCopy(p.DetailMarkdown),
 			NoticeMarkdown:   sanitizePublicCopy(p.NoticeMarkdown),
 			SupportMarkdown:  sanitizePublicCopy(p.SupportMarkdown),

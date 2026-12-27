@@ -264,8 +264,10 @@ export default function StorefrontPage() {
                               )}
                             />
                             <span>{stockLabel}</span>
-                            <span className="text-zinc-700">/</span>
-                            <span className="text-zinc-500">售 {p.sold_count}</span>
+                            <span className="text-zinc-700">·</span>
+                            <span className="text-zinc-500">
+                              {p.fulfillment_type === "proxy_ip" ? "付款秒发" : "自动发货"}
+                            </span>
                           </div>
                           {saveAmount > 0 && (
                             <span className="rounded border border-white/[0.1] bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-zinc-300">
