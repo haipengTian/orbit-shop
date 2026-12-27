@@ -17,6 +17,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
+  MapPin,
+  User,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -53,14 +56,88 @@ import {
 interface OrbitCardRow {
   card_id?: number;
   id?: number;
+  card_number_masked?: string;
   masked_card_number?: string;
   card_number?: string;
+  bin?: string;
   product_code?: string;
+  card_type?: string;
   status?: string;
-  balance?: string;
+  available_amount?: string;
   available_balance?: string;
+  balance?: string;
+  min_retained_balance?: string;
   currency?: string;
   created_at?: string;
+}
+
+interface BillingAddress {
+  address_line_one?: string;
+  address_line_two?: string;
+  city?: string;
+  state?: string;
+  post_code?: string;
+  country?: string;
+}
+
+interface OrbitCardDetail {
+  card_id?: number;
+  id?: number;
+  card_number?: string;
+  card_number_masked?: string;
+  masked_card_number?: string;
+  expire?: string;
+  cvv?: string;
+  bin?: string;
+  product_code?: string;
+  card_type?: string;
+  status?: string;
+  available_amount?: string;
+  available_balance?: string;
+  balance?: string;
+  min_retained_balance?: string;
+  currency?: string;
+  first_name?: string;
+  last_name?: string;
+  billing_address?: BillingAddress;
+  created_at?: string;
+  updated_at?: string;
+  [key: string]: unknown;
+}
+
+function formatCardAmount(val?: string | number): string {
+  if (val === undefined || val === null || val === "") return "-";
+  const num = Number(val);
+  if (Number.isNaN(num)) return String(val);
+  return num.toFixed(2);
+}
+
+function formatCardNumberGroups(raw?: string): string {
+  if (!raw) return "••••  ••••  ••••  ••••";
+  const cleaned = raw.replace(/\s+/g, "");
+  return cleaned.replace(/(.{4})/g, "$1  ").trim();
+}
+
+function detectCardNetwork(binOrNumber?: string): "VISA" | "MASTERCARD" | "CARD" {
+  const s = (binOrNumber || "").trim();
+  if (s.startsWith("4")) return "VISA";
+  if (s.startsWith("5") || s.startsWith("2")) return "MASTERCARD";
+  return "CARD";
+}
+
+function formatDateTime(iso?: string): string {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
 }
 
 interface CardPoolItem {
@@ -143,7 +220,7 @@ export default function AdminCardsPage() {
   const [detailDialog, setDetailDialog] = useState<{
     open: boolean;
     cardId: number;
-    data: Record<string, unknown> | null;
+    data: OrbitCardDetail | null;
     sensitive: boolean;
   }>({
     open: false,
@@ -250,7 +327,7 @@ export default function AdminCardsPage() {
 
   async function viewCardDetail(cardId: number, revealSensitive = false) {
     try {
-      const data = await apiRequest<Record<string, unknown>>(
+      const data = await apiRequest<OrbitCardDetail>(
         `/api/v1/admin/orbit/cards/${cardId}/detail`,
         {
           method: "POST",
@@ -315,7 +392,7 @@ export default function AdminCardsPage() {
         body: JSON.stringify({
           orbit_card_id: cid,
           product_code: card.product_code || "",
-          masked_card_no: card.masked_card_number || card.card_number || "",
+          masked_card_no: card.card_number_masked || card.masked_card_number || card.card_number || "",
           single_use: true,
           max_usage: 1,
           note: "从卡列表一键入池",
@@ -445,21 +522,24 @@ export default function AdminCardsPage() {
               ) : (
                 orbitCards.map((c, idx) => {
                   const cid = c.card_id || c.id || idx;
+                  const maskedNo = c.card_number_masked || c.masked_card_number || c.card_number || "-";
+                  const avail = c.available_amount ?? c.available_balance ?? c.balance;
                   return (
                     <TableRow key={cid} className="border-dashed group hover:bg-muted/40">
                       <TableCell className="px-4 py-2.5 font-mono text-xs font-medium">#{cid}</TableCell>
                       <TableCell className="px-4 py-2.5 font-mono text-xs">
-                        {c.masked_card_number || c.card_number || "-"}
+                        {maskedNo}
                       </TableCell>
                       <TableCell className="px-4 py-2.5 font-mono text-xs">{c.product_code || "-"}</TableCell>
                       <TableCell className="px-4 py-2.5">
                         <StatusBadge status={c.status} />
                       </TableCell>
                       <TableCell className="px-4 py-2.5 font-mono text-xs font-semibold tabular-nums">
-                        {c.available_balance || c.balance || "-"} {c.currency || ""}
+                        {avail !== undefined ? `$${formatCardAmount(avail)}` : "-"}{" "}
+                        {c.currency || (avail !== undefined ? "USD" : "")}
                       </TableCell>
                       <TableCell className="px-4 py-2.5 text-xs text-muted-foreground font-mono">
-                        {c.created_at || "-"}
+                        {formatDateTime(c.created_at)}
                       </TableCell>
                       <DataTableActionCell className="px-3">
                         <div className="inline-flex items-center gap-0.5">
@@ -877,26 +957,285 @@ export default function AdminCardsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Card Detail Modal */}
+      {/* Card Detail Modal (Visual Bank Card Presentation) */}
       <Dialog
         open={detailDialog.open}
         onOpenChange={(open) => setDetailDialog((prev) => ({ ...prev, open, data: open ? prev.data : null }))}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>卡详情 #{detailDialog.cardId}</DialogTitle>
-            <DialogDescription>默认脱敏展示；查看完整卡号/CVV/有效期将写入安全审计日志且禁止缓存</DialogDescription>
+            <DialogTitle className="flex items-center gap-2">
+              <CreditCard className="size-4 text-primary" />
+              虚拟卡信息 #{detailDialog.cardId}
+            </DialogTitle>
+            <DialogDescription>
+              默认脱敏展示；点击「审计查看完整卡密」后将展示明文卡号、CVV 与有效期（记入安全审计日志）
+            </DialogDescription>
           </DialogHeader>
-          <pre className="rounded-lg bg-muted p-3.5 text-xs font-mono overflow-auto max-h-80">
-            {JSON.stringify(detailDialog.data, null, 2)}
-          </pre>
-          <DialogFooter className="flex items-center justify-between">
-            {!detailDialog.sensitive && (
-              <Button variant="destructive" size="sm" onClick={() => viewCardDetail(detailDialog.cardId, true)}>
-                <ShieldAlert className="size-3.5 mr-1.5" />
-                审计查看完整卡密
-              </Button>
-            )}
+
+          {(() => {
+            const d = detailDialog.data;
+            if (!d) return null;
+            const fullNumber = d.card_number;
+            const maskedNumber = d.card_number_masked || d.masked_card_number;
+            const displayNumber = detailDialog.sensitive && fullNumber ? fullNumber : maskedNumber;
+            const network = detectCardNetwork(d.bin || displayNumber);
+            const avail = d.available_amount ?? d.available_balance ?? d.balance;
+            const minRetained = d.min_retained_balance;
+            const holderName = [d.first_name, d.last_name].filter(Boolean).join(" ").trim();
+            const addr = d.billing_address;
+            const fullAddress = addr
+              ? [addr.address_line_one, addr.address_line_two, addr.city, addr.state, addr.post_code, addr.country]
+                  .filter(Boolean)
+                  .join(", ")
+              : "";
+
+            const copyText = (val: string | undefined, label: string) => {
+              if (!val) return;
+              navigator.clipboard.writeText(val);
+              toast.success(`已复制${label}`);
+            };
+
+            return (
+              <div className="space-y-4">
+                {/* Realistic Metallic Virtual Bank Card */}
+                <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-gradient-to-br from-[#141824] via-[#0c1018] to-[#07090e] p-5 text-white shadow-[0_20px_50px_-20px_rgba(0,0,0,0.65)]">
+                  {/* Ambient metallic sheen */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        network === "VISA"
+                          ? "radial-gradient(85% 75% at 95% 5%, rgba(56,189,248,0.22), transparent 65%)"
+                          : "radial-gradient(85% 75% at 95% 5%, rgba(235,185,117,0.24), transparent 65%)",
+                    }}
+                  />
+                  <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent" />
+
+                  <div className="relative z-10 space-y-5">
+                    {/* Top Row: Network + Product + Status */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-sm font-bold tracking-[0.18em] text-white">
+                            {network}
+                          </span>
+                          {d.product_code && (
+                            <span className="rounded-full border border-white/15 bg-white/[0.08] px-2 py-0.5 font-mono text-[10px] text-zinc-200">
+                              {d.product_code}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 font-mono">
+                          ID #{d.card_id || detailDialog.cardId}
+                          {d.bin ? ` · BIN ${d.bin}` : ""}
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-medium">
+                          <span
+                            className={`size-1.5 rounded-full ${
+                              d.status === "ACTIVE" ? "bg-emerald-400" : "bg-amber-400"
+                            }`}
+                          />
+                          <span>{d.status || "UNKNOWN"}</span>
+                        </div>
+                        <div className="mt-1.5 font-mono text-lg font-semibold tabular-nums text-emerald-300">
+                          ${formatCardAmount(avail)}
+                          <span className="ml-1 text-[10px] font-normal text-zinc-400">
+                            {d.currency || "USD"}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Middle Row: EMV Chip + Card Number */}
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <svg viewBox="0 0 36 26" fill="none" className="w-9 h-6.5 text-amber-200/75" aria-hidden="true">
+                          <rect x="1" y="1" width="34" height="24" rx="4.5" stroke="currentColor" strokeWidth="1.2" fill="rgba(235,185,117,0.12)" />
+                          <path d="M1 9H12M24 9H35M1 17H12M24 17H35M12 1V25M24 1V25" stroke="currentColor" strokeWidth="1" opacity="0.7" />
+                        </svg>
+                        {detailDialog.sensitive && fullNumber && (
+                          <button
+                            type="button"
+                            onClick={() => copyText(fullNumber, "完整卡号")}
+                            className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.16] px-2.5 py-1 text-[11px] text-zinc-100 transition-colors cursor-pointer"
+                          >
+                            <Copy className="size-3" />
+                            复制卡号
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="font-mono text-lg sm:text-[21px] font-semibold tracking-[0.14em] text-white select-all">
+                        {formatCardNumberGroups(displayNumber)}
+                      </div>
+                    </div>
+
+                    {/* Bottom Row: Cardholder, Expire, CVV */}
+                    <div className="grid grid-cols-3 gap-3 pt-2 border-t border-white/10">
+                      <div className="min-w-0">
+                        <div className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">
+                          CARDHOLDER
+                        </div>
+                        <div className="mt-0.5 text-xs font-medium text-zinc-100 truncate">
+                          {holderName || "-"}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">
+                          EXPIRES
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-xs font-semibold text-zinc-100">
+                          <span>{detailDialog.sensitive && d.expire ? d.expire : "••/••"}</span>
+                          {detailDialog.sensitive && d.expire && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(d.expire, "有效期")}
+                              className="text-zinc-400 hover:text-white cursor-pointer"
+                              title="复制有效期"
+                            >
+                              <Copy className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">
+                          CVV / CVC
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-xs font-semibold text-zinc-100">
+                          <span>{detailDialog.sensitive && d.cvv ? d.cvv : "•••"}</span>
+                          {detailDialog.sensitive && d.cvv && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(d.cvv, "CVV")}
+                              className="text-zinc-400 hover:text-white cursor-pointer"
+                              title="复制 CVV"
+                            >
+                              <Copy className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Structured Details Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="rounded-xl border border-border/70 bg-muted/25 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 text-[11px]">
+                        <User className="size-3.5" />
+                        持卡人与卡属性
+                      </span>
+                      {holderName && (
+                        <button
+                          type="button"
+                          onClick={() => copyText(holderName, "持卡人姓名")}
+                          className="text-[11px] text-primary hover:underline cursor-pointer"
+                        >
+                          复制姓名
+                        </button>
+                      )}
+                    </div>
+                    <div className="font-medium text-foreground">{holderName || "-"}</div>
+                    <div className="text-[11px] text-muted-foreground font-mono">
+                      类型：{d.card_type || "-"} · 最低留存：${formatCardAmount(minRetained)}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-border/70 bg-muted/25 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 text-[11px]">
+                        <MapPin className="size-3.5" />
+                        账单地址 (Billing Address)
+                      </span>
+                      {fullAddress && (
+                        <button
+                          type="button"
+                          onClick={() => copyText(fullAddress, "账单地址")}
+                          className="text-[11px] text-primary hover:underline cursor-pointer"
+                        >
+                          复制地址
+                        </button>
+                      )}
+                    </div>
+                    <div className="text-foreground leading-relaxed break-words">
+                      {fullAddress || "-"}
+                    </div>
+                    {addr?.post_code && (
+                      <div className="text-[11px] text-muted-foreground font-mono">
+                        邮编：{addr.post_code} · 国家：{addr.country || "-"}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground px-1">
+                  <span>创建时间：{formatDateTime(d.created_at)}</span>
+                  <span>更新时间：{formatDateTime(d.updated_at)}</span>
+                </div>
+
+                {/* Collapsible Raw JSON for debugging */}
+                <details className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs">
+                  <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
+                    展开原始接口 JSON（排障用）
+                  </summary>
+                  <pre className="mt-2 rounded bg-muted/60 p-2.5 text-[11px] font-mono overflow-auto max-h-48">
+                    {JSON.stringify(d, null, 2)}
+                  </pre>
+                </details>
+              </div>
+            );
+          })()}
+
+          <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {!detailDialog.sensitive ? (
+                <Button variant="destructive" size="sm" onClick={() => viewCardDetail(detailDialog.cardId, true)}>
+                  <ShieldAlert className="size-3.5 mr-1.5" />
+                  审计查看完整卡密
+                </Button>
+              ) : (
+                detailDialog.data?.card_number && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const d = detailDialog.data!;
+                      const holder = [d.first_name, d.last_name].filter(Boolean).join(" ");
+                      const addr = d.billing_address;
+                      const addrLine = addr
+                        ? [addr.address_line_one, addr.city, addr.state, addr.post_code, addr.country]
+                            .filter(Boolean)
+                            .join(", ")
+                        : "";
+                      const bundle = [
+                        `卡号: ${d.card_number || ""}`,
+                        `有效期: ${d.expire || ""}`,
+                        `CVV: ${d.cvv || ""}`,
+                        holder ? `持卡人: ${holder}` : "",
+                        addrLine ? `账单地址: ${addrLine}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join("\n");
+                      navigator.clipboard.writeText(bundle);
+                      toast.success("已复制完整卡信息");
+                    }}
+                  >
+                    <Copy className="size-3.5 mr-1.5" />
+                    一键复制全套信息
+                  </Button>
+                )
+              )}
+            </div>
             <Button
               variant="outline"
               size="sm"

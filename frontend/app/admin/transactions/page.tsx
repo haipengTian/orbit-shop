@@ -26,12 +26,20 @@ import {
 } from "@/components/admin/ui-kit";
 
 interface TransactionRow {
-  transaction_id?: string;
+  transaction_id?: string | number;
+  transaction_no?: string;
+  auth_id?: string;
   id?: string | number;
   card_id?: number;
+  card_number_masked?: string;
   masked_card_number?: string;
+  type?: string;
   transaction_type?: string;
   status?: string;
+  auth_amount?: string;
+  auth_currency?: string;
+  settle_amount?: string;
+  settle_currency?: string;
   amount?: string;
   currency?: string;
   billing_amount?: string;
@@ -39,8 +47,30 @@ interface TransactionRow {
   merchant?: string;
   merchant_name?: string;
   mcc?: string;
+  auth_time?: string;
   created_at?: string;
   authorized_at?: string;
+}
+
+function fmtAmount(v?: string): string {
+  if (!v) return "-";
+  const n = Number(v);
+  return Number.isNaN(n) ? v : n.toFixed(2);
+}
+
+function fmtTime(iso?: string): string {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
 }
 
 interface CardFlowRow {
@@ -190,32 +220,55 @@ export default function AdminTransactionsPage() {
                   </TableCell>
                 </TableRow>
               ) : (
-                txList.map((tx, idx) => (
-                  <TableRow key={String(tx.transaction_id || tx.id || idx)} className="border-dashed hover:bg-muted/40">
-                    <TableCell className="px-4 py-2.5 font-mono text-xs">{tx.transaction_id || tx.id || "-"}</TableCell>
-                    <TableCell className="px-4 py-2.5 font-mono text-xs">
-                      #{tx.card_id || "-"} · {tx.masked_card_number || ""}
-                    </TableCell>
-                    <TableCell className="px-4 py-2.5">
-                      <Badge variant="outline" className="text-[11px] font-normal">
-                        {tx.transaction_type || "-"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="px-4 py-2.5">
-                      <StatusBadge status={tx.status} />
-                    </TableCell>
-                    <TableCell className="px-4 py-2.5 font-mono text-xs font-semibold tabular-nums">
-                      {tx.amount || tx.billing_amount || "-"} {tx.currency || tx.billing_currency || ""}
-                    </TableCell>
-                    <TableCell className="px-4 py-2.5 text-xs">
-                      <div>{tx.merchant || tx.merchant_name || "-"}</div>
-                      {tx.mcc && <div className="text-[11px] text-muted-foreground">MCC {tx.mcc}</div>}
-                    </TableCell>
-                    <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
-                      {tx.authorized_at || tx.created_at || "-"}
-                    </TableCell>
-                  </TableRow>
-                ))
+                txList.map((tx, idx) => {
+                  const maskedNo = tx.card_number_masked || tx.masked_card_number || "";
+                  const txTypeLabel = tx.type || tx.transaction_type || "-";
+                  const primaryAmt = tx.settle_amount || tx.amount || tx.billing_amount || tx.auth_amount;
+                  const primaryCur = tx.settle_currency || tx.currency || tx.billing_currency || tx.auth_currency || "";
+                  const showOrigAuth =
+                    tx.auth_amount &&
+                    tx.auth_currency &&
+                    (tx.auth_currency !== primaryCur || fmtAmount(tx.auth_amount) !== fmtAmount(primaryAmt));
+                  return (
+                    <TableRow key={String(tx.transaction_id || tx.id || idx)} className="border-dashed hover:bg-muted/40">
+                      <TableCell className="px-4 py-2.5 font-mono text-xs">
+                        <div>{tx.transaction_id || tx.id || "-"}</div>
+                        {tx.transaction_no && (
+                          <div className="text-[10px] text-muted-foreground">{tx.transaction_no}</div>
+                        )}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs">
+                        #{tx.card_id || "-"}
+                        {maskedNo ? ` · ${maskedNo}` : ""}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5">
+                        <Badge variant="outline" className="text-[11px] font-normal">
+                          {txTypeLabel}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5">
+                        <StatusBadge status={tx.status} />
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs tabular-nums">
+                        <div className="font-semibold">
+                          {primaryAmt ? `${fmtAmount(primaryAmt)} ${primaryCur}` : "-"}
+                        </div>
+                        {showOrigAuth && (
+                          <div className="text-[10px] text-muted-foreground">
+                            原币 {fmtAmount(tx.auth_amount)} {tx.auth_currency}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 text-xs">
+                        <div>{tx.merchant_name || tx.merchant || "-"}</div>
+                        {tx.mcc && <div className="text-[11px] text-muted-foreground">MCC {tx.mcc}</div>}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                        {fmtTime(tx.auth_time || tx.authorized_at || tx.created_at)}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
               )}
             </TableBody>
           </DataTableFrame>
