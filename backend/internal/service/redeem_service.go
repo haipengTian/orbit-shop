@@ -17,6 +17,7 @@ import (
 	"orbit-shop/backend/internal/crypto"
 	"orbit-shop/backend/internal/model"
 	"orbit-shop/backend/internal/orbitcard"
+	"orbit-shop/backend/internal/zovocard"
 )
 
 var (
@@ -34,10 +35,11 @@ type RedeemService struct {
 	db    *gorm.DB
 	cfg   *config.Config
 	orbit *orbitcard.Client
+	zovo  *zovocard.Client
 	sem   chan struct{}
 }
 
-func NewRedeemService(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client) *RedeemService {
+func NewRedeemService(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client) *RedeemService {
 	maxConc := cfg.SubscriptionMaxConcurrency
 	if maxConc < 1 {
 		maxConc = 5
@@ -46,6 +48,7 @@ func NewRedeemService(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client) 
 		db:    db,
 		cfg:   cfg,
 		orbit: orbit,
+		zovo:  zovo,
 		sem:   make(chan struct{}, maxConc),
 	}
 }
@@ -70,11 +73,8 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 	if len(code) < 8 || len(code) > 64 {
 		return nil, ErrCDKInvalid
 	}
-	if len(in.SessionJSON) == 0 || len(in.SessionJSON) > 64*1024 {
+	if len(in.SessionJSON) == 0 || len(in.SessionJSON) > 256*1024 {
 		return nil, ErrSessionInvalid
-	}
-	if !s.orbit.IsConfigured() {
-		return nil, errors.New("上游 Orbitcard API 尚未配置，请联系管理员在服务端配置密钥")
 	}
 
 	// Step 1: Atomically lock CDK and persist RedemptionOrder BEFORE any external API call
@@ -106,6 +106,9 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		if err := tx.First(&product, cdk.ProductID).Error; err != nil {
 			return ErrProductNotFound
 		}
+		if product.FulfillmentType == "proxy_ip" {
+			return errors.New("该商品为家宽代理 IP 自动交付商品，请前往订单查询页直接提取，无需在此兑换")
+		}
 		if in.ProductID != 0 && in.ProductID != product.ID {
 			return ErrProductMismatch
 		}
@@ -113,13 +116,38 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 			return ErrProductMismatch
 		}
 
-		// Validate session shape based on service_code
-		targetEmail, valErr := validateAndExtractSession(product.ServiceCode, in.SessionJSON)
-		if valErr != nil {
-			return valErr
+		provider := strings.ToLower(strings.TrimSpace(product.UpstreamProvider))
+		if provider == "" {
+			provider = "orbitcard"
+		}
+		if provider == "zovocard" {
+			if s.zovo == nil || !s.zovo.IsConfigured() {
+				return errors.New("ZovoCard 通道尚未启用或未配置密钥，请联系管理员")
+			}
+		} else {
+			if !s.orbit.IsConfigured() {
+				return errors.New("上游 Orbitcard API 尚未配置，请联系管理员在服务端配置密钥")
+			}
+		}
+
+		// Validate session shape based on upstream provider & service_code
+		var targetEmail string
+		if provider == "zovocard" {
+			_, email, valErr := extractZovoCredential(normalizeZovoProduct(product.ServiceCode), in.SessionJSON)
+			if valErr != nil {
+				return valErr
+			}
+			targetEmail = email
+		} else {
+			email, valErr := validateAndExtractSession(product.ServiceCode, in.SessionJSON)
+			if valErr != nil {
+				return valErr
+			}
+			targetEmail = email
 		}
 
 		order = model.RedemptionOrder{
+			UpstreamProvider:  provider,
 			ClientOrderNo:     clientOrderNo,
 			IdempotencyKey:    idemKey,
 			CDKCodeID:         cdk.ID,
@@ -147,7 +175,7 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		return nil, err
 	}
 
-	// Step 2: Acquire subscription concurrency slot (respect Orbitcard default limit of 5)
+	// Step 2: Acquire subscription concurrency slot
 	select {
 	case s.sem <- struct{}{}:
 		defer func() { <-s.sem }()
@@ -157,6 +185,11 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 	case <-ctx.Done():
 		s.rejectAndReleaseCDK(ctx, &order, 0, "REQUEST_CANCELLED", "请求已取消")
 		return nil, ctx.Err()
+	}
+
+	// Route ZovoCard orders cleanly to ZovoCard direct pipeline
+	if order.UpstreamProvider == "zovocard" {
+		return s.submitZovoRedemption(ctx, &product, &order, in.SessionJSON)
 	}
 
 	// Step 3: Allocate card_id (sticky renewal / pool / auto-recharge / createCard)
@@ -305,6 +338,10 @@ func (s *RedeemService) PollRedemption(ctx context.Context, clientOrderNo string
 
 	if order.Status == "succeeded" || order.Status == "failed" {
 		return &RedeemStatusDTO{Order: &order}, nil
+	}
+
+	if order.UpstreamProvider == "zovocard" {
+		return s.pollZovoRedemption(ctx, &order)
 	}
 
 	if !s.orbit.IsConfigured() {
@@ -461,11 +498,15 @@ func parseFlexDecimal(raw any) (decimal.Decimal, bool) {
 }
 
 func (s *RedeemService) unlockPoolCard(ctx context.Context, cardID int64, orderNo string, newStatus string) {
+	s.unlockPoolCardByProvider(ctx, "orbitcard", cardID, orderNo, newStatus)
+}
+
+func (s *RedeemService) unlockPoolCardByProvider(ctx context.Context, provider string, cardID int64, orderNo string, newStatus string) {
 	if newStatus == "" {
 		newStatus = "active"
 	}
 	_ = s.db.WithContext(ctx).Model(&model.CardPoolItem{}).
-		Where("orbit_card_id = ? AND locked_by_order_no = ?", cardID, orderNo).
+		Where("upstream_provider = ? AND orbit_card_id = ? AND locked_by_order_no = ?", provider, cardID, orderNo).
 		Updates(map[string]any{"status": newStatus, "locked_by_order_no": ""}).Error
 }
 
@@ -563,9 +604,13 @@ func (s *RedeemService) ensureCardReadyForSubscription(ctx context.Context, card
 }
 
 func (s *RedeemService) lockSpecificPoolCard(ctx context.Context, cardID int64, product *model.Product, orderNo string) bool {
+	return s.lockSpecificPoolCardByProvider(ctx, "orbitcard", cardID, product, orderNo)
+}
+
+func (s *RedeemService) lockSpecificPoolCardByProvider(ctx context.Context, provider string, cardID int64, product *model.Product, orderNo string) bool {
 	var locked bool
 	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		q := tx.Where("orbit_card_id = ? AND status = ? AND usage_count < max_usage", cardID, "active")
+		q := tx.Where("upstream_provider = ? AND orbit_card_id = ? AND status = ? AND usage_count < max_usage", provider, cardID, "active")
 		if product.OrbitProductCode != "" {
 			q = q.Where("product_code = ? OR product_code = ''", product.OrbitProductCode)
 		}
@@ -600,7 +645,7 @@ func (s *RedeemService) allocateCard(ctx context.Context, product *model.Product
 		if product.ReuseAccountCard && strings.TrimSpace(targetEmail) != "" {
 			var prevOrder model.RedemptionOrder
 			qPrev := s.db.WithContext(ctx).
-				Where("LOWER(target_email) = LOWER(?) AND status = ? AND orbit_card_id > 0", strings.TrimSpace(targetEmail), "succeeded")
+				Where("upstream_provider = ? AND LOWER(target_email) = LOWER(?) AND status = ? AND orbit_card_id > 0", "orbitcard", strings.TrimSpace(targetEmail), "succeeded")
 			if product.ServiceCode != "" {
 				qPrev = qPrev.Where("service_code = ?", product.ServiceCode)
 			}
@@ -625,7 +670,7 @@ func (s *RedeemService) allocateCard(ctx context.Context, product *model.Product
 		for attempt := 0; attempt < 5; attempt++ {
 			var card model.CardPoolItem
 			err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-				q := tx.Where("status = ? AND usage_count < max_usage", "active")
+				q := tx.Where("upstream_provider = ? AND status = ? AND usage_count < max_usage", "orbitcard", "active")
 				if product.OrbitProductCode != "" {
 					q = q.Where("product_code = ? OR product_code = ''", product.OrbitProductCode)
 				}
@@ -828,7 +873,9 @@ func (s *RedeemService) ReconcilePendingOpenCards(ctx context.Context) int {
 }
 
 func (s *RedeemService) ReconcileActiveRedemptions(ctx context.Context) int {
-	if !s.orbit.IsConfigured() {
+	orbitOK := s.orbit != nil && s.orbit.IsConfigured()
+	zovoOK := s.zovo != nil && s.zovo.IsConfigured()
+	if !orbitOK && !zovoOK {
 		return 0
 	}
 	now := time.Now().UTC()
@@ -861,8 +908,12 @@ func (s *RedeemService) finalizeSucceeded(ctx context.Context, order *model.Rede
 			return err
 		}
 		if order.OrbitCardID > 0 {
+			prov := order.UpstreamProvider
+			if prov == "" {
+				prov = "orbitcard"
+			}
 			var card model.CardPoolItem
-			if err := tx.Where("orbit_card_id = ?", order.OrbitCardID).First(&card).Error; err == nil {
+			if err := tx.Where("upstream_provider = ? AND orbit_card_id = ?", prov, order.OrbitCardID).First(&card).Error; err == nil {
 				newUsage := card.UsageCount + 1
 				maxUse := card.MaxUsage
 				if maxUse < 1 {
@@ -903,8 +954,12 @@ func (s *RedeemService) finalizeFailed(ctx context.Context, order *model.Redempt
 				Updates(map[string]any{"status": "available"}).Error
 		}
 		if order.OrbitCardID > 0 {
+			prov := order.UpstreamProvider
+			if prov == "" {
+				prov = "orbitcard"
+			}
 			_ = tx.Model(&model.CardPoolItem{}).
-				Where("orbit_card_id = ? AND locked_by_order_no = ?", order.OrbitCardID, order.ClientOrderNo).
+				Where("upstream_provider = ? AND orbit_card_id = ? AND locked_by_order_no = ?", prov, order.OrbitCardID, order.ClientOrderNo).
 				Updates(map[string]any{"status": "active", "locked_by_order_no": ""}).Error
 		}
 		return nil

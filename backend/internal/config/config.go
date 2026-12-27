@@ -24,6 +24,11 @@ type Config struct {
 	OrbitcardAPIKey            string
 	OrbitcardAPISecret         string
 	OrbitcardProxyURL          string
+	ZovoCardEnv                string
+	ZovoCardSandboxAPIKey      string
+	ZovoCardProdAPIKey         string
+	ZovoCardWebhookSecret      string
+	ZovoCardProxyURL           string
 	SubscriptionMaxConcurrency int
 }
 
@@ -65,6 +70,11 @@ func Load() *Config {
 		OrbitcardAPIKey:            strings.TrimSpace(os.Getenv("ORBITCARD_API_KEY")),
 		OrbitcardAPISecret:         strings.TrimSpace(os.Getenv("ORBITCARD_API_SECRET")),
 		OrbitcardProxyURL:          strings.TrimSpace(os.Getenv("ORBITCARD_PROXY_URL")),
+		ZovoCardEnv:                strings.ToLower(getEnv("ZOVOCARD_ENV", "sandbox")),
+		ZovoCardSandboxAPIKey:      strings.TrimSpace(os.Getenv("ZOVOCARD_SANDBOX_API_KEY")),
+		ZovoCardProdAPIKey:         strings.TrimSpace(os.Getenv("ZOVOCARD_PROD_API_KEY")),
+		ZovoCardWebhookSecret:      strings.TrimSpace(os.Getenv("ZOVOCARD_WEBHOOK_SECRET")),
+		ZovoCardProxyURL:           strings.TrimSpace(os.Getenv("ZOVOCARD_PROXY_URL")),
 		SubscriptionMaxConcurrency: maxConc,
 	}
 }

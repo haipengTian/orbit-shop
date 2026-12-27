@@ -58,10 +58,17 @@ const emptyProduct: Partial<Product> = {
   badge_text: "会员充值",
   accent_color: "emerald",
   plan_badge: "Plus",
+  upstream_provider: "orbitcard",
+  fulfillment_type: "subscription",
   service_code: "chatgpt",
   plan_type: "gpt-plus",
   payment_region: "PH",
+  payment_currency: "PHP",
   seat_configuration: "",
+  proxy_plan_key: "",
+  proxy_isp_type: 0,
+  proxy_days: 30,
+  no_auto_card_switch: false,
   price_cny: "115.00",
   original_price_cny: "145.00",
   card_mode: "pool_or_create",
@@ -221,10 +228,24 @@ export default function AdminProductsPage() {
                   ¥{formatMoney(p.price_cny)}
                 </TableCell>
                 <TableCell className="px-4 py-3 text-xs">
-                  <div className="font-mono">
-                    {p.service_code} / {p.plan_type}
+                  <div className="flex items-center gap-1.5">
+                    <Badge
+                      variant={p.upstream_provider === "zovocard" ? "default" : "outline"}
+                      className="text-[10px] px-1.5 py-0 font-mono"
+                    >
+                      {p.upstream_provider === "zovocard" ? "Zovo" : "Orbit"}
+                    </Badge>
+                    <span className="font-mono">
+                      {p.fulfillment_type === "proxy_ip"
+                        ? `家宽 / ${p.proxy_plan_key || p.plan_type}`
+                        : `${p.service_code} / ${p.plan_type}`}
+                    </span>
                   </div>
-                  <div className="text-[11px] text-muted-foreground">地区：{p.payment_region || "默认"}</div>
+                  <div className="text-[11px] text-muted-foreground mt-0.5">
+                    {p.fulfillment_type === "proxy_ip"
+                      ? `周期 ${p.proxy_days || 30} 天 · 自动交付 IP`
+                      : `地区：${p.payment_region || "默认"}${p.payment_currency ? ` (${p.payment_currency})` : ""}`}
+                  </div>
                 </TableCell>
                 <TableCell className="px-4 py-3 text-xs">
                   <div className="flex flex-wrap items-center gap-1">
@@ -324,82 +345,177 @@ export default function AdminProductsPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">上游服务 (service_code)</Label>
+                <Label className="text-xs">上游通道 (upstream_provider)</Label>
                 <Select
-                  value={editing.service_code || "chatgpt"}
-                  onValueChange={(v) => setEditing({ ...editing, service_code: v })}
+                  value={editing.upstream_provider || "orbitcard"}
+                  onValueChange={(v) =>
+                    setEditing({
+                      ...editing,
+                      upstream_provider: v,
+                      service_code: v === "zovocard" && editing.service_code === "chatgpt" ? "gpt" : editing.service_code,
+                      plan_type: v === "zovocard" && editing.plan_type === "gpt-plus" ? "plus" : editing.plan_type,
+                    })
+                  }
                 >
                   <SelectTrigger className="w-full h-9 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="chatgpt">ChatGPT (chatgpt)</SelectItem>
-                    <SelectItem value="grok">Grok (grok)</SelectItem>
+                    <SelectItem value="orbitcard">Orbitcard（原有通道）</SelectItem>
+                    <SelectItem value="zovocard">ZovoCard（多产品 / 家宽通道）</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs flex items-center justify-between">
-                  <span>上游套餐标识 (plan_type)</span>
-                  <button
-                    type="button"
-                    className="text-[11px] text-primary underline cursor-pointer"
-                    onClick={() => loadRegions(editing.plan_type || "")}
-                  >
-                    查可用地区
-                  </button>
-                </Label>
-                {orbitPlans.length > 0 ? (
-                  <Select
-                    value={editing.plan_type || ""}
-                    onValueChange={(v) => setEditing({ ...editing, plan_type: v })}
-                  >
-                    <SelectTrigger className="w-full h-9 text-xs">
-                      <SelectValue placeholder="选择套餐" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {orbitPlans.map((pl) => (
-                        <SelectItem key={pl.type} value={pl.type}>
-                          {pl.type} ({pl.name} · ${pl.service_fee})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Input
-                    value={editing.plan_type || ""}
-                    onChange={(e) => setEditing({ ...editing, plan_type: e.target.value })}
-                    placeholder="gpt-plus"
-                  />
-                )}
+                <Label className="text-xs">履约类型 (fulfillment_type)</Label>
+                <Select
+                  value={editing.fulfillment_type || "subscription"}
+                  onValueChange={(v) =>
+                    setEditing({
+                      ...editing,
+                      fulfillment_type: v,
+                      upstream_provider: v === "proxy_ip" ? "zovocard" : editing.upstream_provider,
+                      show_in_redeem: v === "proxy_ip" ? false : editing.show_in_redeem,
+                      category: v === "proxy_ip" ? "住宅代理 IP" : editing.category,
+                    })
+                  }
+                >
+                  <SelectTrigger className="w-full h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="subscription">AI 订阅直充（发 CDK 到兑换台）</SelectItem>
+                    <SelectItem value="proxy_ip">静态住宅家宽 IP（付款自动采购交付）</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs">支付地区 (payment_region)</Label>
-                {regions.length > 0 ? (
-                  <Select
-                    value={editing.payment_region || "__default"}
-                    onValueChange={(v) => setEditing({ ...editing, payment_region: v === "__default" ? "" : v })}
-                  >
-                    <SelectTrigger className="w-full h-9 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__default">默认地区</SelectItem>
-                      {regions.map((r) => (
-                        <SelectItem key={r.code} value={r.code}>
-                          {r.code} {r.default ? "(推荐)" : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Input
-                    value={editing.payment_region || ""}
-                    onChange={(e) => setEditing({ ...editing, payment_region: e.target.value })}
-                    placeholder="PH / US（留空默认）"
-                  />
-                )}
-              </div>
+
+              {editing.fulfillment_type === "proxy_ip" ? (
+                <>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">ZovoCard 家宽套餐 Key (proxy_plan_key)</Label>
+                    <Input
+                      value={editing.proxy_plan_key || ""}
+                      onChange={(e) =>
+                        setEditing({ ...editing, proxy_plan_key: e.target.value, plan_type: e.target.value })
+                      }
+                      placeholder="如 usnew3607560（可在 ZovoCard 中台一键上架）"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">有效天数 / 类型</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        type="number"
+                        value={editing.proxy_days ?? 30}
+                        onChange={(e) => setEditing({ ...editing, proxy_days: Number(e.target.value) || 30 })}
+                        placeholder="30"
+                      />
+                      <Select
+                        value={String(editing.proxy_isp_type ?? 0)}
+                        onValueChange={(v) => setEditing({ ...editing, proxy_isp_type: Number(v) })}
+                      >
+                        <SelectTrigger className="w-32 h-9 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="0">独享住宅</SelectItem>
+                          <SelectItem value="1">共享住宅</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">上游服务 (service_code)</Label>
+                    <Select
+                      value={editing.service_code || (editing.upstream_provider === "zovocard" ? "gpt" : "chatgpt")}
+                      onValueChange={(v) => setEditing({ ...editing, service_code: v })}
+                    >
+                      <SelectTrigger className="w-full h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {editing.upstream_provider === "zovocard" ? (
+                          <>
+                            <SelectItem value="gpt">ChatGPT (gpt)</SelectItem>
+                            <SelectItem value="claude">Claude (claude)</SelectItem>
+                            <SelectItem value="grok">Grok (grok)</SelectItem>
+                            <SelectItem value="gemini">Google One AI / Gemini (gemini)</SelectItem>
+                            <SelectItem value="x">X Premium (x)</SelectItem>
+                            <SelectItem value="devin">Devin (devin)</SelectItem>
+                            <SelectItem value="nous">Hermes / Nous (nous)</SelectItem>
+                            <SelectItem value="opencode">opencode.ai (opencode)</SelectItem>
+                          </>
+                        ) : (
+                          <>
+                            <SelectItem value="chatgpt">ChatGPT (chatgpt)</SelectItem>
+                            <SelectItem value="grok">Grok (grok)</SelectItem>
+                          </>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs flex items-center justify-between">
+                      <span>上游套餐标识 (plan_type / plan)</span>
+                      {editing.upstream_provider !== "zovocard" && (
+                        <button
+                          type="button"
+                          className="text-[11px] text-primary underline cursor-pointer"
+                          onClick={() => loadRegions(editing.plan_type || "")}
+                        >
+                          查可用地区
+                        </button>
+                      )}
+                    </Label>
+                    {editing.upstream_provider !== "zovocard" && orbitPlans.length > 0 ? (
+                      <Select
+                        value={editing.plan_type || ""}
+                        onValueChange={(v) => setEditing({ ...editing, plan_type: v })}
+                      >
+                        <SelectTrigger className="w-full h-9 text-xs">
+                          <SelectValue placeholder="选择套餐" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {orbitPlans.map((pl) => (
+                            <SelectItem key={pl.type} value={pl.type}>
+                              {pl.type} ({pl.name} · ${pl.service_fee})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        value={editing.plan_type || ""}
+                        onChange={(e) => setEditing({ ...editing, plan_type: e.target.value })}
+                        placeholder={
+                          editing.upstream_provider === "zovocard"
+                            ? "如 plus / plus_auto / pro_5x / pro_20x / pro_50x / ai_pro_monthly"
+                            : "gpt-plus"
+                        }
+                      />
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">支付地区 / 币种</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Input
+                        value={editing.payment_region || ""}
+                        onChange={(e) => setEditing({ ...editing, payment_region: e.target.value })}
+                        placeholder="PH / US / JP"
+                      />
+                      <Input
+                        value={editing.payment_currency || ""}
+                        onChange={(e) => setEditing({ ...editing, payment_currency: e.target.value })}
+                        placeholder="PHP / USD / JPY"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
               <div className="space-y-1.5">
                 <Label className="text-xs">选卡模式 (card_mode)</Label>
                 <Select

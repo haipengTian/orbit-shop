@@ -15,6 +15,7 @@ import (
 	"orbit-shop/backend/internal/crypto"
 	"orbit-shop/backend/internal/model"
 	"orbit-shop/backend/internal/payment"
+	"orbit-shop/backend/internal/zovocard"
 )
 
 var (
@@ -28,10 +29,11 @@ type ShopService struct {
 	db     *gorm.DB
 	cfg    *config.Config
 	payMgr *payment.Manager
+	zovo   *zovocard.Client
 }
 
-func NewShopService(db *gorm.DB, cfg *config.Config, payMgr *payment.Manager) *ShopService {
-	return &ShopService{db: db, cfg: cfg, payMgr: payMgr}
+func NewShopService(db *gorm.DB, cfg *config.Config, payMgr *payment.Manager, zovo *zovocard.Client) *ShopService {
+	return &ShopService{db: db, cfg: cfg, payMgr: payMgr, zovo: zovo}
 }
 
 type PublicProductDTO struct {
@@ -94,7 +96,7 @@ func (s *ShopService) attachStock(ctx context.Context, products []model.Product)
 	out := make([]PublicProductDTO, 0, len(products))
 	for _, p := range products {
 		st := stockMap[p.ID]
-		if p.StockMode == "auto_generate" {
+		if p.StockMode == "auto_generate" || p.FulfillmentType == "proxy_ip" {
 			st = 999
 		}
 		out = append(out, PublicProductDTO{Product: p, Stock: st})
@@ -158,7 +160,7 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 		totalAmount := unitPrice.Mul(decimal.NewFromInt(int64(in.Quantity))).StringFixed(2)
 
 		var reservedIDs []uint
-		if prod.StockMode != "auto_generate" {
+		if prod.FulfillmentType != "proxy_ip" && prod.StockMode != "auto_generate" {
 			var cdks []model.CDKCode
 			q := tx.Where("product_id = ? AND status = ?", prod.ID, "available").Order("id ASC").Limit(in.Quantity)
 			if s.cfg.DBDriver == "postgres" {
@@ -244,10 +246,16 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 	}, nil
 }
 
-// FulfillPaidOrder idempotently marks a ShopOrder as paid and binds/generates CDKs in one DB transaction.
+// FulfillPaidOrder idempotently marks a ShopOrder as paid and binds/generates CDKs or purchases ZovoCard residential IPs.
 func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTradeNo, paidAmount string, skipAmountCheck bool) error {
 	now := time.Now().UTC()
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var (
+		needProxyFulfill bool
+		proxyOrder       model.ShopOrder
+		proxyProd        model.Product
+	)
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var order model.ShopOrder
 		q := tx.Where("order_no = ?", orderNo)
 		if s.cfg.DBDriver == "postgres" {
@@ -257,8 +265,23 @@ func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTrad
 			return err
 		}
 
-		// Idempotent: already paid/delivered
-		if order.Status == "delivered" || order.Status == "paid" {
+		// Idempotent: already delivered
+		if order.Status == "delivered" {
+			return nil
+		}
+
+		var prod model.Product
+		if err := tx.First(&prod, order.ProductID).Error; err != nil {
+			return err
+		}
+
+		// If already paid & non-proxy, idempotent no-op; if proxy_ip, retry proxy purchase idempotently
+		if order.Status == "paid" {
+			if prod.FulfillmentType == "proxy_ip" {
+				needProxyFulfill = true
+				proxyOrder = order
+				proxyProd = prod
+			}
 			return nil
 		}
 
@@ -268,9 +291,22 @@ func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTrad
 			}
 		}
 
-		var prod model.Product
-		if err := tx.First(&prod, order.ProductID).Error; err != nil {
-			return err
+		if prod.FulfillmentType == "proxy_ip" {
+			if err := tx.Model(&model.Product{}).Where("id = ?", prod.ID).
+				UpdateColumn("sold_count", gorm.Expr("sold_count + ?", order.Quantity)).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&order).Updates(map[string]any{
+				"status":           "paid",
+				"gateway_trade_no": gatewayTradeNo,
+				"paid_at":          &now,
+			}).Error; err != nil {
+				return err
+			}
+			needProxyFulfill = true
+			proxyOrder = order
+			proxyProd = prod
+			return nil
 		}
 
 		// Check already-reserved CDKs attached to this order
@@ -345,6 +381,54 @@ func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTrad
 			"delivered_at":     &now,
 		}).Error
 	})
+	if err != nil {
+		return err
+	}
+
+	// Execute ZovoCard static residential proxy purchase outside the DB lock (idempotent via Idempotency-Key)
+	if needProxyFulfill {
+		if s.zovo == nil || !s.zovo.IsConfigured() {
+			return errors.New("订单已标记付款，但 ZovoCard 通道尚未配置，无法自动采购家宽 IP")
+		}
+		if strings.TrimSpace(proxyProd.ProxyPlanKey) == "" {
+			return errors.New("商品未配置家宽套餐标识 proxy_plan_key")
+		}
+		ips, pErr := s.zovo.CreateProxyOrder(ctx, proxyProd.ProxyPlanKey, proxyOrder.Quantity, "proxy-"+proxyOrder.OrderNo)
+		if pErr != nil {
+			return fmt.Errorf("采购 ZovoCard 家宽 IP 失败（订单已保留已付状态，可安全重试）: %w", pErr)
+		}
+		deliverTime := time.Now().UTC()
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			for _, ip := range ips {
+				item := model.ProxyOrderItem{
+					ShopOrderID:   proxyOrder.ID,
+					OrderNo:       proxyOrder.OrderNo,
+					BuyerEmail:    proxyOrder.BuyerEmail,
+					ZovoProxyID:   ip.ID,
+					PlanKey:       ip.PlanKey,
+					ISPLocationCN: ip.ISPLocationCN,
+					ISPLocation:   ip.ISPLocation,
+					Days:          ip.Days,
+					RawIP:         ip.IP,
+					DirectIP:      ip.DirectIP,
+					ExpireTime:    ip.ExpireTime,
+					Status:        "active",
+				}
+				var existing model.ProxyOrderItem
+				if tx.Where("shop_order_id = ? AND zovo_proxy_id = ?", proxyOrder.ID, ip.ID).First(&existing).Error != nil {
+					if err := tx.Create(&item).Error; err != nil {
+						return err
+					}
+				}
+			}
+			return tx.Model(&model.ShopOrder{}).Where("id = ?", proxyOrder.ID).Updates(map[string]any{
+				"status":       "delivered",
+				"delivered_at": &deliverTime,
+			}).Error
+		})
+	}
+
+	return nil
 }
 
 func (s *ShopService) CancelOrderAndRelease(ctx context.Context, orderNo string) error {
@@ -382,8 +466,9 @@ func (s *ShopService) ReleaseExpiredOrders(ctx context.Context) (int, error) {
 }
 
 type OrderDetailDTO struct {
-	Order model.ShopOrder `json:"order"`
-	CDKs  []string        `json:"cdks"`
+	Order      model.ShopOrder        `json:"order"`
+	CDKs       []string               `json:"cdks"`
+	ProxyItems []model.ProxyOrderItem `json:"proxy_items,omitempty"`
 }
 
 func (s *ShopService) QueryOrderByNo(ctx context.Context, orderNo, queryPassword, accessToken string) (*OrderDetailDTO, error) {
@@ -429,6 +514,7 @@ func (s *ShopService) QueryOrdersByEmail(ctx context.Context, email, queryPasswo
 
 func (s *ShopService) buildOrderDetailDTO(ctx context.Context, order model.ShopOrder) (*OrderDetailDTO, error) {
 	var cdks []string
+	var proxyItems []model.ProxyOrderItem
 	if order.Status == "delivered" || order.Status == "paid" {
 		var rows []model.CDKCode
 		if err := s.db.WithContext(ctx).Where("shop_order_id = ?", order.ID).Order("id ASC").Find(&rows).Error; err != nil {
@@ -437,6 +523,37 @@ func (s *ShopService) buildOrderDetailDTO(ctx context.Context, order model.ShopO
 		for _, r := range rows {
 			cdks = append(cdks, r.Code)
 		}
+
+		if err := s.db.WithContext(ctx).Where("shop_order_id = ?", order.ID).Order("id ASC").Find(&proxyItems).Error; err == nil && len(proxyItems) > 0 {
+			// Per ZovoCard Proxy API §4.3: always refresh latest direct_ip before presenting to customer
+			if s.zovo != nil && s.zovo.IsConfigured() {
+				if liveIPs, lErr := s.zovo.ListProxyIPs(ctx); lErr == nil && len(liveIPs) > 0 {
+					byID := make(map[int64]zovocard.ProxyIP, len(liveIPs))
+					for _, ip := range liveIPs {
+						byID[ip.ID] = ip
+					}
+					for i := range proxyItems {
+						if live, ok := byID[proxyItems[i].ZovoProxyID]; ok {
+							changed := false
+							if live.DirectIP != "" && live.DirectIP != proxyItems[i].DirectIP {
+								proxyItems[i].DirectIP = live.DirectIP
+								changed = true
+							}
+							if live.ExpireTime != "" && live.ExpireTime != proxyItems[i].ExpireTime {
+								proxyItems[i].ExpireTime = live.ExpireTime
+								changed = true
+							}
+							if changed {
+								_ = s.db.WithContext(ctx).Model(&proxyItems[i]).Updates(map[string]any{
+									"direct_ip":   proxyItems[i].DirectIP,
+									"expire_time": proxyItems[i].ExpireTime,
+								}).Error
+							}
+						}
+					}
+				}
+			}
+		}
 	}
-	return &OrderDetailDTO{Order: order, CDKs: cdks}, nil
+	return &OrderDetailDTO{Order: order, CDKs: cdks, ProxyItems: proxyItems}, nil
 }

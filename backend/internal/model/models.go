@@ -34,11 +34,18 @@ type Product struct {
 	Category          string    `gorm:"size:64;index;default:AI 订阅" json:"category"`
 	BadgeText         string    `gorm:"size:64" json:"badge_text"`
 	AccentColor       string    `gorm:"size:32;default:emerald" json:"accent_color"` // emerald | blue | violet | amber
-	PlanBadge         string    `gorm:"size:32" json:"plan_badge"`                   // Plus | 10x | 20x | 50x
-	ServiceCode       string    `gorm:"size:32;default:chatgpt;not null" json:"service_code"`
-	PlanType          string    `gorm:"size:64;not null" json:"plan_type"`
-	PaymentRegion     string    `gorm:"size:16" json:"payment_region"`
-	SeatConfiguration string    `gorm:"size:32" json:"seat_configuration"`
+	PlanBadge           string    `gorm:"size:32" json:"plan_badge"`                                  // Plus | 10x | 20x | 50x
+	UpstreamProvider    string    `gorm:"size:32;default:orbitcard;not null;index" json:"upstream_provider"` // orbitcard | zovocard
+	FulfillmentType     string    `gorm:"size:32;default:subscription;not null" json:"fulfillment_type"`     // subscription | proxy_ip
+	ServiceCode         string    `gorm:"size:32;default:chatgpt;not null" json:"service_code"`
+	PlanType            string    `gorm:"size:64;not null" json:"plan_type"`
+	PaymentRegion       string    `gorm:"size:16" json:"payment_region"`
+	PaymentCurrency     string    `gorm:"size:16" json:"payment_currency"`
+	SeatConfiguration   string    `gorm:"size:32" json:"seat_configuration"`
+	ProxyPlanKey        string    `gorm:"size:64" json:"proxy_plan_key"`
+	ProxyISPType        int       `gorm:"default:0;not null" json:"proxy_isp_type"`
+	ProxyDays           int       `gorm:"default:30;not null" json:"proxy_days"`
+	NoAutoCardSwitch    bool      `gorm:"default:false;not null" json:"no_auto_card_switch"`
 	PriceCNY          string    `gorm:"type:decimal(12,2);not null" json:"price_cny"`
 	OriginalPriceCNY  string    `gorm:"type:decimal(12,2)" json:"original_price_cny"`
 	CardMode            string    `gorm:"size:32;default:pool_or_create;not null" json:"card_mode"` // pool_only | pool_or_create | create_only
@@ -107,11 +114,12 @@ type ShopOrder struct {
 	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
-// CardPoolItem manages Orbitcard virtual cards available for automatic redemption allocation.
+// CardPoolItem manages Orbitcard / ZovoCard virtual cards available for automatic redemption allocation.
 type CardPoolItem struct {
-	ID              uint       `gorm:"primaryKey" json:"id"`
-	OrbitCardID     int64      `gorm:"uniqueIndex;not null" json:"orbit_card_id"`
-	ProductCode     string     `gorm:"size:64;index" json:"product_code"`
+	ID               uint       `gorm:"primaryKey" json:"id"`
+	UpstreamProvider string     `gorm:"size:32;default:orbitcard;not null;uniqueIndex:idx_card_pool_provider_card" json:"upstream_provider"`
+	OrbitCardID      int64      `gorm:"not null;uniqueIndex:idx_card_pool_provider_card" json:"orbit_card_id"`
+	ProductCode      string     `gorm:"size:64;index" json:"product_code"`
 	MaskedCardNo    string     `gorm:"size:64" json:"masked_card_no"`
 	Status          string     `gorm:"size:24;index;default:active;not null" json:"status"` // active | in_use | consumed | frozen | deleted
 	SingleUse       bool       `gorm:"default:false;not null" json:"single_use"`
@@ -149,6 +157,7 @@ type CardOpenOrder struct {
 // SECURITY: Never persist raw user Session JSON or Captcha URLs in this table.
 type RedemptionOrder struct {
 	ID                    uint       `gorm:"primaryKey" json:"id"`
+	UpstreamProvider      string     `gorm:"size:32;default:orbitcard;not null;index" json:"upstream_provider"`
 	ClientOrderNo         string     `gorm:"size:64;uniqueIndex;not null" json:"client_order_no"`
 	IdempotencyKey        string     `gorm:"size:128;uniqueIndex;not null" json:"idempotency_key"`
 	CDKCodeID             uint       `gorm:"index;not null" json:"cdk_code_id"`
@@ -163,6 +172,9 @@ type RedemptionOrder struct {
 	CardOpenOrderNo       string     `gorm:"size:64" json:"card_open_order_no"`
 	CardRechargedAmount   string     `gorm:"size:32" json:"card_recharged_amount"`
 	OrbitTaskNo           string     `gorm:"size:128;index" json:"orbit_task_no"`
+	ZovoOrderID           int64      `gorm:"index" json:"zovo_order_id"`
+	CaptchaKind           string     `gorm:"size:32" json:"captcha_kind"`
+	CaptchaExpiresAt      *time.Time `json:"captcha_expires_at"`
 	TargetEmail           string     `gorm:"size:160;index" json:"target_email"`
 	Status                string     `gorm:"size:32;index;default:queued;not null" json:"status"` // queued | allocating_card | processing | awaiting_captcha | reconciling | succeeded | failed
 	UpstreamStatus        string     `gorm:"size:32" json:"upstream_status"`
@@ -195,6 +207,51 @@ type PaymentConfig struct {
 	Enabled     bool      `gorm:"default:false;not null" json:"enabled"`
 	ConfigEnc   string    `gorm:"type:text" json:"-"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// UpstreamConfig stores encrypted upstream provider credentials (e.g. ZovoCard sandbox/production keys).
+type UpstreamConfig struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Provider  string    `gorm:"size:32;uniqueIndex;not null" json:"provider"` // zovocard
+	Enabled   bool      `gorm:"default:false;not null" json:"enabled"`
+	ActiveEnv string    `gorm:"size:16;default:sandbox;not null" json:"active_env"` // sandbox | production
+	ConfigEnc string    `gorm:"type:text" json:"-"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ProxyOrderItem tracks static residential proxy IPs delivered for a ShopOrder (via ZovoCard).
+type ProxyOrderItem struct {
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	ShopOrderID   uint      `gorm:"index;not null" json:"shop_order_id"`
+	OrderNo       string    `gorm:"size:64;index;not null" json:"order_no"`
+	BuyerEmail    string    `gorm:"size:160;index;not null" json:"buyer_email"`
+	ZovoProxyID   int64     `gorm:"index;not null" json:"zovo_proxy_id"`
+	PlanKey       string    `gorm:"size:64" json:"plan_key"`
+	ISPLocationCN string    `gorm:"size:128" json:"isp_location_cn"`
+	ISPLocation   string    `gorm:"size:128" json:"isp_location"`
+	Days          int       `json:"days"`
+	RawIP         string    `gorm:"size:255" json:"ip"`
+	DirectIP      string    `gorm:"size:255" json:"direct_ip"`
+	ExpireTime    string    `gorm:"size:64" json:"expire_time"`
+	Status        string    `gorm:"size:24;default:active;not null" json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// WebhookEventLog persists deduplicated upstream webhook events & ephemeral 3DS OTP alerts for admin visibility.
+type WebhookEventLog struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	Provider     string    `gorm:"size:32;index;not null" json:"provider"`
+	EventKey     string    `gorm:"size:190;uniqueIndex;not null" json:"event_key"`
+	EventType    string    `gorm:"size:64;index;not null" json:"event_type"`
+	CardID       int64     `gorm:"index" json:"card_id"`
+	MaskedCardNo string    `gorm:"size:64" json:"masked_card_no"`
+	MerchantName string    `gorm:"size:160" json:"merchant_name"`
+	Amount       string    `gorm:"size:32" json:"amount"`
+	Currency     string    `gorm:"size:16" json:"currency"`
+	OTP          string    `gorm:"size:32" json:"otp,omitempty"`
+	Summary      string    `gorm:"size:512" json:"summary"`
+	CreatedAt    time.Time `gorm:"index" json:"created_at"`
 }
 
 // AuditLog records sensitive admin operations without ever logging secrets, sessions, or PAN/CVV.

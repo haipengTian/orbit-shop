@@ -61,9 +61,17 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		&CardOpenOrder{},
 		&RedemptionOrder{},
 		&PaymentConfig{},
+		&UpstreamConfig{},
+		&ProxyOrderItem{},
+		&WebhookEventLog{},
 		&AuditLog{},
 	); err != nil {
 		return nil, fmt.Errorf("auto migrate: %w", err)
+	}
+
+	// Safely drop legacy single-column unique index on card_pool_items.orbit_card_id if upgrading from v0.1.x
+	if strings.ToLower(cfg.DBDriver) == "postgres" {
+		_ = db.Exec(`DROP INDEX IF EXISTS idx_card_pool_items_orbit_card_id`).Error
 	}
 
 	if err := seedDefaults(db, cfg); err != nil {

@@ -39,10 +39,21 @@ interface OrbitBalance {
   updated_at: string;
 }
 
+interface ZovoBalance {
+  balance: number;
+  spendable_balance: number;
+  account_reserve_amount: number;
+  currency: string;
+}
+
 interface DashboardData {
   orbit_configured: boolean;
   orbit_balance: OrbitBalance | null;
   orbit_error: string;
+  zovo_configured?: boolean;
+  zovo_env?: string;
+  zovo_balance?: ZovoBalance | null;
+  zovo_error?: string;
   metrics: {
     total_orders: number;
     delivered_orders: number;
@@ -124,7 +135,17 @@ export default function AdminDashboardPage() {
             ) : data?.orbit_configured ? (
               <StatusBadge status="failed" label="Orbitcard 连接受限" />
             ) : (
-              <StatusBadge status="waiting_confirmation" label="待配置 Orbitcard 密钥" />
+              <StatusBadge status="waiting_confirmation" label="待配置 Orbitcard" />
+            )}
+            {data?.zovo_configured && !data?.zovo_error ? (
+              <StatusBadge
+                status="active"
+                label={`ZovoCard · ${data.zovo_env === "production" ? "生产" : "沙盒"}`}
+              />
+            ) : (
+              <Link href="/admin/zovocard" className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-4">
+                配置 ZovoCard
+              </Link>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -264,18 +285,20 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            <div className="pt-4">
+            <div className="pt-4 space-y-1.5">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>账户总额</span>
+                <span>Orbitcard 账户总额</span>
                 <span className="font-mono font-semibold text-foreground">
                   ${formatMoney(totalNum)}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-xs text-muted-foreground mt-1.5">
-                <span>在途充值</span>
-                <span className="font-mono text-foreground">
-                  ${formatMoney(bal?.pending_deposit_amount)}
-                </span>
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>ZovoCard 可消费余额</span>
+                <Link href="/admin/zovocard" className="font-mono font-semibold text-sky-600 dark:text-sky-400 hover:underline">
+                  {data?.zovo_configured && data.zovo_balance
+                    ? `$${formatMoney(data.zovo_balance.spendable_balance)} (${data.zovo_env === "production" ? "生产" : "沙盒"})`
+                    : "未启用 →"}
+                </Link>
               </div>
             </div>
           </div>

@@ -24,6 +24,7 @@ import {
   Moon,
   ChevronDown,
   ArrowUpRight,
+  Globe,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -72,7 +73,8 @@ interface NavItem {
 
 const navFinance: NavItem[] = [
   { href: "/admin", label: "总览与余额", icon: LayoutDashboard, exact: true },
-  { href: "/admin/cards", label: "卡列表与卡池", icon: CreditCard },
+  { href: "/admin/zovocard", label: "ZovoCard 中台", icon: Globe },
+  { href: "/admin/cards", label: "Orbitcard 卡池", icon: CreditCard },
   { href: "/admin/transactions", label: "交易明细与流水", icon: ArrowLeftRight },
   { href: "/admin/redemptions", label: "订阅与兑换任务", icon: Zap },
 ];

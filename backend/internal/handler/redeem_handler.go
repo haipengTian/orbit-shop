@@ -10,29 +10,34 @@ import (
 	"orbit-shop/backend/internal/model"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/service"
+	"orbit-shop/backend/internal/zovocard"
 )
 
 type RedeemHandler struct {
 	db     *gorm.DB
 	redeem *service.RedeemService
 	orbit  *orbitcard.Client
+	zovo   *zovocard.Client
 }
 
-func NewRedeemHandler(db *gorm.DB, redeem *service.RedeemService, orbit *orbitcard.Client) *RedeemHandler {
-	return &RedeemHandler{db: db, redeem: redeem, orbit: orbit}
+func NewRedeemHandler(db *gorm.DB, redeem *service.RedeemService, orbit *orbitcard.Client, zovo *zovocard.Client) *RedeemHandler {
+	return &RedeemHandler{db: db, redeem: redeem, orbit: orbit, zovo: zovo}
 }
 
 func (h *RedeemHandler) GetMeta(c *gin.Context) {
 	var products []model.Product
-	_ = h.db.Where("enabled = ? AND show_in_redeem = ?", true, true).Order("sort_order ASC, id ASC").Find(&products).Error
+	_ = h.db.Where("enabled = ? AND show_in_redeem = ? AND fulfillment_type != ?", true, true, "proxy_ip").
+		Order("sort_order ASC, id ASC").Find(&products).Error
 
 	type redeemPlan struct {
 		ProductID         uint   `json:"product_id"`
 		Title             string `json:"title"`
 		PlanBadge         string `json:"plan_badge"`
+		UpstreamProvider  string `json:"upstream_provider"`
 		ServiceCode       string `json:"service_code"`
 		PlanType          string `json:"plan_type"`
 		PaymentRegion     string `json:"payment_region"`
+		PaymentCurrency   string `json:"payment_currency"`
 		SeatConfiguration string `json:"seat_configuration"`
 	}
 	plans := make([]redeemPlan, 0, len(products))
@@ -41,20 +46,28 @@ func (h *RedeemHandler) GetMeta(c *gin.Context) {
 		if badge == "" {
 			badge = p.PlanType
 		}
+		prov := p.UpstreamProvider
+		if prov == "" {
+			prov = "orbitcard"
+		}
 		plans = append(plans, redeemPlan{
 			ProductID:         p.ID,
 			Title:             p.Title,
 			PlanBadge:         badge,
+			UpstreamProvider:  prov,
 			ServiceCode:       p.ServiceCode,
 			PlanType:          p.PlanType,
 			PaymentRegion:     p.PaymentRegion,
+			PaymentCurrency:   p.PaymentCurrency,
 			SeatConfiguration: p.SeatConfiguration,
 		})
 	}
 
 	okJSON(c, gin.H{
-		"connected": h.orbit.IsConfigured(),
-		"plans":     plans,
+		"connected":        h.orbit.IsConfigured() || (h.zovo != nil && h.zovo.IsConfigured()),
+		"orbit_configured": h.orbit.IsConfigured(),
+		"zovo_configured":  h.zovo != nil && h.zovo.IsConfigured(),
+		"plans":            plans,
 	})
 }
 
@@ -114,4 +127,32 @@ func (h *RedeemHandler) Lookup(c *gin.Context) {
 		return
 	}
 	errJSON(c, http.StatusBadRequest, "请输入订单号或卡密进行查询")
+}
+
+func (h *RedeemHandler) GetCaptchaParams(c *gin.Context) {
+	orderNo := strings.TrimSpace(c.Param("orderNo"))
+	if orderNo == "" {
+		errJSON(c, http.StatusBadRequest, "缺少订单号")
+		return
+	}
+	params, err := h.redeem.GetZovoCaptchaParams(c.Request.Context(), orderNo)
+	if err != nil {
+		errJSON(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	okJSON(c, params)
+}
+
+func (h *RedeemHandler) CompleteCaptcha(c *gin.Context) {
+	orderNo := strings.TrimSpace(c.Param("orderNo"))
+	if orderNo == "" {
+		errJSON(c, http.StatusBadRequest, "缺少订单号")
+		return
+	}
+	res, err := h.redeem.CompleteZovoCaptcha(c.Request.Context(), orderNo)
+	if err != nil {
+		errJSON(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	okJSON(c, res)
 }

@@ -11,9 +11,10 @@ import (
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/payment"
 	"orbit-shop/backend/internal/service"
+	"orbit-shop/backend/internal/zovocard"
 )
 
-func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, payMgr *payment.Manager, shopSvc *service.ShopService, redeemSvc *service.RedeemService) *gin.Engine {
+func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client, payMgr *payment.Manager, shopSvc *service.ShopService, redeemSvc *service.RedeemService) *gin.Engine {
 	if cfg.AppEnv == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -21,15 +22,16 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, payMgr 
 	r.Use(gin.Recovery())
 	r.Use(CORSMiddleware(cfg.CORSAllowedOrigins))
 
-	// Limit request body size to 128 KiB (generous for 64 KiB Session JSON, protects against memory exhaustion)
+	// Limit request body size to 512 KiB (supports Gemini Google Cookie JSON up to 256 KiB)
 	r.Use(func(c *gin.Context) {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
 		c.Next()
 	})
 
 	shopH := NewShopHandler(shopSvc, payMgr)
-	redeemH := NewRedeemHandler(db, redeemSvc, orbit)
-	adminH := NewAdminHandler(db, cfg, orbit, shopSvc, redeemSvc)
+	redeemH := NewRedeemHandler(db, redeemSvc, orbit, zovo)
+	adminH := NewAdminHandler(db, cfg, orbit, zovo, shopSvc, redeemSvc)
+	zovoH := NewZovoHandler(db, cfg, zovo, redeemSvc)
 
 	orderLimiter := NewRateLimiter(20, time.Minute)
 	redeemLimiter := NewRateLimiter(12, time.Minute)
@@ -38,7 +40,12 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, payMgr 
 	api := r.Group("/api/v1")
 	{
 		api.GET("/health", func(c *gin.Context) {
-			okJSON(c, gin.H{"status": "ok", "orbit_configured": orbit.IsConfigured()})
+			okJSON(c, gin.H{
+				"status":           "ok",
+				"orbit_configured": orbit.IsConfigured(),
+				"zovo_configured":  zovo != nil && zovo.IsConfigured(),
+				"zovo_env":         func() string { if zovo != nil { return zovo.ActiveEnv() }; return "sandbox" }(),
+			})
 		})
 
 		// Public Storefront
@@ -51,9 +58,10 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, payMgr 
 			shop.POST("/orders/query", orderLimiter.Middleware("shop_query"), shopH.QueryOrder)
 		}
 
-		// Payment Webhooks (signature-verified, no session cookie)
+		// Payment & Upstream Webhooks (signature-verified, no session cookie)
 		api.GET("/webhooks/payment/:provider", shopH.PaymentWebhook)
 		api.POST("/webhooks/payment/:provider", shopH.PaymentWebhook)
+		api.POST("/webhooks/upstream/zovocard", zovoH.ReceiveWebhook)
 
 		// Public CDK Redemption Console (strict no-store on all responses)
 		redeem := api.Group("/redeem")
@@ -62,6 +70,8 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, payMgr 
 			redeem.GET("/meta", redeemH.GetMeta)
 			redeem.POST("/submit", redeemLimiter.Middleware("redeem_submit"), redeemH.Submit)
 			redeem.GET("/orders/:orderNo", redeemH.GetOrderStatus)
+			redeem.GET("/orders/:orderNo/captcha-params", redeemH.GetCaptchaParams)
+			redeem.POST("/orders/:orderNo/captcha-complete", redeemH.CompleteCaptcha)
 			redeem.POST("/lookup", redeemLimiter.Middleware("redeem_lookup"), redeemH.Lookup)
 		}
 
@@ -95,6 +105,41 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, payMgr 
 				orbitGroup.GET("/subscription-plans", adminH.OrbitSubscriptionPlans)
 				orbitGroup.GET("/subscription-regions", adminH.OrbitSubscriptionRegions)
 				orbitGroup.GET("/subscriptions", adminH.OrbitSubscriptionList)
+			}
+
+			// ZovoCard Operations (Sandbox / Production switchable)
+			zovoGroup := admin.Group("/zovo")
+			{
+				zovoGroup.GET("/config", zovoH.GetConfig)
+				zovoGroup.PUT("/config", zovoH.UpdateConfig)
+				zovoGroup.POST("/test", zovoH.TestConnection)
+				zovoGroup.GET("/balance", zovoH.Balance)
+				zovoGroup.GET("/balance-logs", zovoH.BalanceLogs)
+				zovoGroup.GET("/products", zovoH.Products)
+				zovoGroup.GET("/cards", zovoH.CardList)
+				zovoGroup.POST("/cards", zovoH.OpenCard)
+				zovoGroup.POST("/cards/:id/detail", zovoH.CardDetail)
+				zovoGroup.POST("/cards/:id/recharge", zovoH.RechargeCard)
+				zovoGroup.POST("/cards/:id/refund", zovoH.RefundCard)
+				zovoGroup.POST("/cards/:id/freeze", zovoH.FreezeCard)
+				zovoGroup.POST("/cards/:id/delete", zovoH.DeleteCard)
+				zovoGroup.GET("/cards/:id/openai-payments", zovoH.CardOpenAIPayments)
+				zovoGroup.GET("/transactions", zovoH.Transactions)
+				zovoGroup.GET("/direct/plans", zovoH.DirectPlans)
+				zovoGroup.GET("/direct/orders", zovoH.DirectOrders)
+				zovoGroup.GET("/direct/card-rules", zovoH.GetCardRules)
+				zovoGroup.PUT("/direct/card-rules", zovoH.UpdateCardRules)
+				zovoGroup.POST("/direct/reset-usage", zovoH.ResetCardUsage)
+				zovoGroup.GET("/fx/gpt-pricing", zovoH.GPTPricing)
+				zovoGroup.GET("/fx/card-bins", zovoH.CardBinRates)
+				zovoGroup.GET("/fx/intraday", zovoH.FXIntraday)
+				zovoGroup.GET("/proxy/plans", zovoH.ProxyPlans)
+				zovoGroup.GET("/proxy/ips", zovoH.ProxyIPs)
+				zovoGroup.GET("/proxy/ips/:id/renew-quote", zovoH.ProxyRenewQuote)
+				zovoGroup.POST("/proxy/ips/:id/renew", zovoH.ProxyRenew)
+				zovoGroup.GET("/proxy/ips/:id/devices", zovoH.ProxyDevices)
+				zovoGroup.POST("/proxy/ips/:id/devices/:action", zovoH.ProxyOperateDevice)
+				zovoGroup.GET("/webhooks", zovoH.ListWebhooks)
 			}
 
 			// Local Business Management

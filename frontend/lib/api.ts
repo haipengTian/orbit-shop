@@ -58,10 +58,17 @@ export interface Product {
   badge_text: string;
   accent_color: string;
   plan_badge: string;
+  upstream_provider?: string; // orbitcard | zovocard
+  fulfillment_type?: string;  // subscription | proxy_ip
   service_code: string;
   plan_type: string;
   payment_region: string;
+  payment_currency?: string;
   seat_configuration: string;
+  proxy_plan_key?: string;
+  proxy_isp_type?: number;
+  proxy_days?: number;
+  no_auto_card_switch?: boolean;
   price_cny: string;
   original_price_cny: string;
   card_mode: string;
@@ -108,8 +115,25 @@ export interface ShopOrder {
   created_at: string;
 }
 
+export interface ProxyOrderItem {
+  id: number;
+  shop_order_id: number;
+  order_no: string;
+  buyer_email: string;
+  zovo_proxy_id: number;
+  plan_key: string;
+  isp_location_cn: string;
+  isp_location: string;
+  days: number;
+  ip: string;
+  direct_ip: string;
+  expire_time: string;
+  status: string;
+}
+
 export interface RedemptionOrder {
   id: number;
+  upstream_provider?: string;
   client_order_no: string;
   idempotency_key: string;
   cdk_code: string;
@@ -121,6 +145,9 @@ export interface RedemptionOrder {
   orbit_card_id: number;
   card_recharged_amount?: string;
   orbit_task_no: string;
+  zovo_order_id?: number;
+  captcha_kind?: string;
+  captcha_expires_at?: string | null;
   target_email: string;
   status: string;
   upstream_status: string;

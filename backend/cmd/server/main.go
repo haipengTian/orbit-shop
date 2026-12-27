@@ -15,6 +15,7 @@ import (
 	"orbit-shop/backend/internal/payment"
 	"orbit-shop/backend/internal/service"
 	"orbit-shop/backend/internal/worker"
+	"orbit-shop/backend/internal/zovocard"
 )
 
 func main() {
@@ -40,16 +41,24 @@ func main() {
 		log.Printf("[boot] Orbitcard API credentials not set (set ORBITCARD_API_KEY and ORBITCARD_API_SECRET)")
 	}
 
+	zovoCfg := service.LoadZovoCardConfig(db, cfg)
+	zovoClient := zovocard.NewClient(zovoCfg)
+	if zovoClient.IsConfigured() {
+		log.Printf("[boot] ZovoCard API configured (env=%s)", zovoClient.ActiveEnv())
+	} else {
+		log.Printf("[boot] ZovoCard API not yet enabled (configure in Admin -> ZovoCard 中台)")
+	}
+
 	payMgr := payment.NewManager(db, cfg.MasterKey)
-	shopSvc := service.NewShopService(db, cfg, payMgr)
-	redeemSvc := service.NewRedeemService(db, cfg, orbitClient)
+	shopSvc := service.NewShopService(db, cfg, payMgr, zovoClient)
+	redeemSvc := service.NewRedeemService(db, cfg, orbitClient, zovoClient)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	worker.NewRunner(shopSvc, redeemSvc).Start(ctx)
 
-	router := handler.NewRouter(db, cfg, orbitClient, payMgr, shopSvc, redeemSvc)
+	router := handler.NewRouter(db, cfg, orbitClient, zovoClient, payMgr, shopSvc, redeemSvc)
 	srv := &http.Server{
 		Addr:              cfg.ServerAddr,
 		Handler:           router,

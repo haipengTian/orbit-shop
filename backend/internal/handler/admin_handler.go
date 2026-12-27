@@ -18,18 +18,20 @@ import (
 	"orbit-shop/backend/internal/model"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/service"
+	"orbit-shop/backend/internal/zovocard"
 )
 
 type AdminHandler struct {
 	db     *gorm.DB
 	cfg    *config.Config
 	orbit  *orbitcard.Client
+	zovo   *zovocard.Client
 	shop   *service.ShopService
 	redeem *service.RedeemService
 }
 
-func NewAdminHandler(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, shop *service.ShopService, redeem *service.RedeemService) *AdminHandler {
-	return &AdminHandler{db: db, cfg: cfg, orbit: orbit, shop: shop, redeem: redeem}
+func NewAdminHandler(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client, shop *service.ShopService, redeem *service.RedeemService) *AdminHandler {
+	return &AdminHandler{db: db, cfg: cfg, orbit: orbit, zovo: zovo, shop: shop, redeem: redeem}
 }
 
 // --- Auth ---
@@ -187,10 +189,25 @@ func (h *AdminHandler) DashboardOverview(c *gin.Context) {
 		})
 	}
 
+	var zovoBal *zovocard.AccountBalance
+	var zovoErr string
+	if h.zovo != nil && h.zovo.IsConfigured() {
+		zb, err := h.zovo.GetBalance(c.Request.Context())
+		if err != nil {
+			zovoErr = err.Error()
+		} else {
+			zovoBal = zb
+		}
+	}
+
 	okJSON(c, gin.H{
 		"orbit_configured": h.orbit.IsConfigured(),
 		"orbit_balance":    balance,
 		"orbit_error":      balanceErr,
+		"zovo_configured":  h.zovo != nil && h.zovo.IsConfigured(),
+		"zovo_env":         func() string { if h.zovo != nil { return h.zovo.ActiveEnv() }; return "sandbox" }(),
+		"zovo_balance":     zovoBal,
+		"zovo_error":       zovoErr,
 		"metrics": gin.H{
 			"total_orders":       totalOrders,
 			"delivered_orders":   deliveredOrders,
@@ -546,6 +563,19 @@ func (h *AdminHandler) UpsertProduct(c *gin.Context) {
 		in.CardMaxUsage = 3
 	}
 	in.SingleUseCard = in.CardMaxUsage == 1
+	if strings.TrimSpace(in.UpstreamProvider) == "" {
+		in.UpstreamProvider = "orbitcard"
+	}
+	if strings.TrimSpace(in.FulfillmentType) == "" {
+		in.FulfillmentType = "subscription"
+	}
+	if in.FulfillmentType == "proxy_ip" {
+		in.UpstreamProvider = "zovocard"
+		in.ShowInRedeem = false
+		if strings.TrimSpace(in.PlanType) == "" {
+			in.PlanType = in.ProxyPlanKey
+		}
+	}
 	if strings.TrimSpace(in.Slug) == "" {
 		in.Slug = strings.ToLower(strings.ReplaceAll(in.PlanType, " ", "-")) + "-" + strconv.FormatInt(time.Now().Unix()%10000, 10)
 	}
@@ -675,8 +705,13 @@ func (h *AdminHandler) UpdateCDKStatus(c *gin.Context) {
 // --- Card Pool Management ---
 
 func (h *AdminHandler) ListCardPool(c *gin.Context) {
+	provider := strings.TrimSpace(c.Query("provider"))
+	q := h.db.Model(&model.CardPoolItem{})
+	if provider != "" && provider != "all" {
+		q = q.Where("upstream_provider = ?", provider)
+	}
 	var list []model.CardPoolItem
-	h.db.Order("id DESC").Find(&list)
+	q.Order("id DESC").Find(&list)
 	var openOrders []model.CardOpenOrder
 	h.db.Order("id DESC").Limit(30).Find(&openOrders)
 	okJSON(c, gin.H{"pool": list, "open_orders": openOrders})
@@ -684,16 +719,21 @@ func (h *AdminHandler) ListCardPool(c *gin.Context) {
 
 func (h *AdminHandler) AddCardToPool(c *gin.Context) {
 	var req struct {
-		OrbitCardID  int64  `json:"orbit_card_id"`
-		ProductCode  string `json:"product_code"`
-		MaskedCardNo string `json:"masked_card_no"`
-		SingleUse    *bool  `json:"single_use"`
-		MaxUsage     int    `json:"max_usage"`
-		Note         string `json:"note"`
+		UpstreamProvider string `json:"upstream_provider"`
+		OrbitCardID      int64  `json:"orbit_card_id"`
+		ProductCode      string `json:"product_code"`
+		MaskedCardNo     string `json:"masked_card_no"`
+		SingleUse        *bool  `json:"single_use"`
+		MaxUsage         int    `json:"max_usage"`
+		Note             string `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.OrbitCardID <= 0 {
-		errJSON(c, http.StatusBadRequest, "请提供有效的 Orbitcard 卡 ID")
+		errJSON(c, http.StatusBadRequest, "请提供有效的数字卡 ID")
 		return
+	}
+	provider := strings.ToLower(strings.TrimSpace(req.UpstreamProvider))
+	if provider != "zovocard" {
+		provider = "orbitcard"
 	}
 	maxUse := req.MaxUsage
 	if maxUse < 1 {
@@ -706,23 +746,24 @@ func (h *AdminHandler) AddCardToPool(c *gin.Context) {
 	singleUse := maxUse == 1
 	now := time.Now().UTC()
 	item := model.CardPoolItem{
-		OrbitCardID:  req.OrbitCardID,
-		ProductCode:  strings.TrimSpace(req.ProductCode),
-		MaskedCardNo: strings.TrimSpace(req.MaskedCardNo),
-		Status:       "active",
-		SingleUse:    singleUse,
-		MaxUsage:     maxUse,
-		Note:         strings.TrimSpace(req.Note),
-		LastSyncedAt: &now,
+		UpstreamProvider: provider,
+		OrbitCardID:      req.OrbitCardID,
+		ProductCode:      strings.TrimSpace(req.ProductCode),
+		MaskedCardNo:     strings.TrimSpace(req.MaskedCardNo),
+		Status:           "active",
+		SingleUse:        singleUse,
+		MaxUsage:         maxUse,
+		Note:             strings.TrimSpace(req.Note),
+		LastSyncedAt:     &now,
 	}
 	if err := h.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "orbit_card_id"}},
+		Columns:   []clause.Column{{Name: "upstream_provider"}, {Name: "orbit_card_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"product_code", "masked_card_no", "status", "single_use", "max_usage", "note", "last_synced_at"}),
 	}).Create(&item).Error; err != nil {
 		errJSON(c, http.StatusInternalServerError, "加入卡池失败")
 		return
 	}
-	writeAuditLog(h.db, c, "card_pool.upsert", "orbit_card", strconv.FormatInt(req.OrbitCardID, 10), gin.H{"single_use": singleUse, "max_usage": maxUse})
+	writeAuditLog(h.db, c, "card_pool.upsert", provider+"_card", strconv.FormatInt(req.OrbitCardID, 10), gin.H{"provider": provider, "single_use": singleUse, "max_usage": maxUse})
 	okJSON(c, item)
 }
 

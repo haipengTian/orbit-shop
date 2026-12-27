@@ -188,10 +188,20 @@ export default function AdminRedemptionsPage() {
                       <div className="text-[11px] text-muted-foreground">{r.target_email || "-"}</div>
                     </TableCell>
                     <TableCell className="px-4 py-2.5 text-xs">
-                      <Badge variant="outline" className="text-[11px] font-mono font-normal">
-                        {r.plan_type}
-                      </Badge>
-                      <span className="ml-1.5 text-muted-foreground">{r.payment_region || "默认"}</span>
+                      <div className="flex items-center gap-1.5">
+                        <Badge
+                          variant={r.upstream_provider === "zovocard" ? "default" : "secondary"}
+                          className="text-[10px] px-1.5 py-0 font-mono"
+                        >
+                          {r.upstream_provider === "zovocard" ? "Zovo" : "Orbit"}
+                        </Badge>
+                        <Badge variant="outline" className="text-[11px] font-mono font-normal">
+                          {r.plan_type}
+                        </Badge>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        {r.service_code} · {r.payment_region || "默认"}
+                      </div>
                     </TableCell>
                     <TableCell className="px-4 py-2.5 font-mono text-xs">
                       <div>{r.orbit_card_id > 0 ? `#${r.orbit_card_id}` : "-"}</div>

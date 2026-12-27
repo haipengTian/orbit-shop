@@ -28,10 +28,84 @@ interface RedeemPlan {
   product_id: number;
   title: string;
   plan_badge: string;
+  upstream_provider?: string;
   service_code: string;
   plan_type: string;
   payment_region: string;
+  payment_currency?: string;
   seat_configuration: string;
+}
+
+function getCredentialMeta(serviceCode?: string) {
+  switch ((serviceCode || "chatgpt").toLowerCase()) {
+    case "claude":
+      return {
+        label: "Claude Session Key (sk-ant-...)",
+        placeholder: "请粘贴 Claude 登录 Cookie 中的 sessionKey（以 sk-ant-... 开头）",
+        isGPT: false,
+      };
+    case "grok":
+      return {
+        label: "Grok SSO Cookie",
+        placeholder: "请粘贴 grok.com 的 sso Cookie 值（eyJ... 或整段 Cookie）",
+        isGPT: false,
+      };
+    case "x":
+      return {
+        label: "X (Twitter) auth_token",
+        placeholder: "请粘贴 x.com Cookie 中的 auth_token 值",
+        isGPT: false,
+      };
+    case "devin":
+      return {
+        label: "Devin 登录凭据",
+        placeholder: "请粘贴 邮箱----密码 或 auth1_... 登录令牌",
+        isGPT: false,
+      };
+    case "gemini":
+      return {
+        label: "Google 登录凭据（Cookie JSON 或 邮箱----密码）",
+        placeholder: "请粘贴 Google 登录 Cookie JSON，或 邮箱----密码 / 邮箱----密码----TOTP密钥",
+        isGPT: false,
+      };
+    case "nous":
+      return {
+        label: "Hermes (Nous) 登录凭据",
+        placeholder: "请粘贴含 nas-session 的 Cookie 串，或 邮箱----收信链接",
+        isGPT: false,
+      };
+    case "opencode":
+      return {
+        label: "opencode.ai 会话 Cookie (__Host-console_session)",
+        placeholder: "请粘贴 __Host-console_session=st_... 或直接粘贴 st_... 令牌",
+        isGPT: false,
+      };
+    default:
+      return {
+        label: "Session 载荷 / JSON",
+        placeholder: "请粘贴完整的 ChatGPT Session JSON，需包含有效的 accessToken...",
+        isGPT: true,
+      };
+  }
+}
+
+function loadStripeScript(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === "undefined") return reject(new Error("非浏览器环境"));
+    if ((window as unknown as { Stripe?: unknown }).Stripe) return resolve();
+    const existing = document.querySelector<HTMLScriptElement>('script[src="https://js.stripe.com/v3/"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve());
+      existing.addEventListener("error", () => reject(new Error("加载 Stripe.js 失败")));
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://js.stripe.com/v3/";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("加载 Stripe.js 失败"));
+    document.head.appendChild(script);
+  });
 }
 
 const i18n = {
@@ -98,6 +172,7 @@ function RedeemConsoleInner() {
   const [cdkCode, setCdkCode] = useState(searchParams.get("cdk") || "");
   const [sessionText, setSessionText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [solvingNativeCaptcha, setSolvingNativeCaptcha] = useState(false);
 
   // Active order & ephemeral captcha state (NEVER persisted to localStorage!)
   const [statusData, setStatusData] = useState<RedeemStatusResponse | null>(null);
@@ -130,12 +205,29 @@ function RedeemConsoleInner() {
     [plans, selectedProductId]
   );
 
-  // Local in-memory Session JSON preview (never sent anywhere or stored)
+  const credMeta = useMemo(
+    () => getCredentialMeta(selectedPlan?.service_code),
+    [selectedPlan?.service_code]
+  );
+
+  // Local in-memory credential preview (never sent anywhere or stored)
   const parsedSession = useMemo(() => {
     const raw = sessionText.trim();
     if (!raw) return { valid: false, email: "", hint: "" };
-    if (selectedPlan?.service_code === "grok") {
-      return { valid: true, email: "Grok SSO / 凭据已就绪", hint: "" };
+    if (!credMeta.isGPT) {
+      if (raw.includes("----")) {
+        const maybeEmail = raw.split("----")[0]?.trim() || "";
+        return {
+          valid: true,
+          email: maybeEmail.includes("@") ? maybeEmail : `${(selectedPlan?.service_code || "").toUpperCase()} 凭据已就绪`,
+          hint: "",
+        };
+      }
+      return {
+        valid: true,
+        email: `${(selectedPlan?.service_code || "AI").toUpperCase()} 凭据已就绪`,
+        hint: "",
+      };
     }
     try {
       const obj = JSON.parse(raw) as { user?: { email?: string }; accessToken?: string };
@@ -150,7 +242,7 @@ function RedeemConsoleInner() {
     } catch {
       return { valid: false, email: "", hint: "JSON 格式有误，请检查是否完整复制" };
     }
-  }, [sessionText, selectedPlan]);
+  }, [sessionText, selectedPlan, credMeta.isGPT]);
 
   // Serial polling loop for active redemption orders
   useEffect(() => {
@@ -202,7 +294,7 @@ function RedeemConsoleInner() {
     }
 
     let payloadSession: unknown;
-    if (selectedPlan?.service_code === "grok") {
+    if (!credMeta.isGPT) {
       try {
         payloadSession = JSON.parse(sessionText.trim());
       } catch {
@@ -276,7 +368,98 @@ function RedeemConsoleInner() {
     window.open(captcha.url, "_blank", "noopener,noreferrer");
   }
 
+  // ZovoCard Native Stripe 3DS Captcha handler (strictly enforces expiresAt cutoff per §6.21)
+  async function handleZovoNativeCaptcha(clientOrderNo: string) {
+    setSolvingNativeCaptcha(true);
+    let expiryTimer: number | undefined;
+    try {
+      const params = await apiRequest<{
+        paymentIntentId: string;
+        publishableKey: string;
+        clientSecret: string;
+        last4: string;
+        expiresAt: number;
+      }>(`/api/v1/redeem/orders/${encodeURIComponent(clientOrderNo)}/captcha-params`);
+
+      const remainingMs = params.expiresAt - Date.now();
+      if (remainingMs <= 3000) {
+        toast.error("本次人机验证窗口已过期，请勿继续验证；稍后卡密会自动释放供您重新提交");
+        return;
+      }
+
+      await loadStripeScript();
+      const StripeCtor = (window as unknown as {
+        Stripe?: (pk: string) => {
+          retrievePaymentIntent: (sec: string) => Promise<{
+            paymentIntent?: { id: string; status: string };
+            error?: { message?: string };
+          }>;
+          handleNextAction: (opts: { clientSecret: string }) => Promise<{ error?: { message?: string } }>;
+        };
+      }).Stripe;
+      if (!StripeCtor) throw new Error("Stripe.js 初始化失败");
+
+      // Hard cleanup timer: remove Stripe iframe immediately on expiry to prevent post-expiry charge
+      expiryTimer = window.setTimeout(() => {
+        document.querySelectorAll('iframe[name^="__privateStripe"]').forEach((el) => {
+          let node: HTMLElement | null = el as HTMLElement;
+          while (node && node.parentElement && node.parentElement !== document.body) {
+            node = node.parentElement;
+          }
+          node?.remove();
+        });
+        toast.error("人机验证已超时关闭，请勿继续操作，卡密将自动释放");
+      }, Math.max(1000, remainingMs - 1000));
+
+      const stripe = StripeCtor(params.publishableKey);
+      const { paymentIntent, error } = await stripe.retrievePaymentIntent(params.clientSecret);
+      if (error || !paymentIntent || paymentIntent.id !== params.paymentIntentId) {
+        throw new Error(error?.message || "验证参数校验不匹配");
+      }
+      if (paymentIntent.status === "requires_action") {
+        if (Date.now() >= params.expiresAt) {
+          throw new Error("验证窗口已过期");
+        }
+        const act = await stripe.handleNextAction({ clientSecret: params.clientSecret });
+        if (act.error) {
+          throw new Error(act.error.message || "验证未完成");
+        }
+      }
+
+      const comp = await apiRequest<{
+        granted: boolean;
+        retry_allowed: boolean;
+        attempts_left?: number | null;
+        exhausted: boolean;
+        expired: boolean;
+      }>(`/api/v1/redeem/orders/${encodeURIComponent(clientOrderNo)}/captcha-complete`, {
+        method: "POST",
+      });
+
+      if (comp.granted) {
+        toast.success("人机验证通过！系统正在完成最终订阅扣款...");
+      } else if (comp.retry_allowed) {
+        toast.warning(`验证未通过，还可以再试（剩余 ${comp.attempts_left ?? 1} 次）`);
+      } else {
+        toast.error("验证已超时或次数用尽，卡密已自动释放");
+      }
+      // Refresh latest status immediately
+      const next = await apiRequest<RedeemStatusResponse>(
+        `/api/v1/redeem/orders/${encodeURIComponent(clientOrderNo)}`
+      );
+      setStatusData(next);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "人机验证执行失败");
+    } finally {
+      if (expiryTimer) window.clearTimeout(expiryTimer);
+      setSolvingNativeCaptcha(false);
+    }
+  }
+
   const activeOrder = statusData?.order;
+  const activeZovoNativeCaptcha =
+    activeOrder?.upstream_provider === "zovocard" &&
+    (activeOrder?.status === "awaiting_captcha" || activeOrder?.stage === "native_captcha");
   const activeCaptcha =
     activeOrder?.stage === "awaiting_captcha" && statusData?.captcha?.status === "pending"
       ? statusData.captcha
@@ -439,33 +622,35 @@ function RedeemConsoleInner() {
                 {/* Session Payload Textarea */}
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-zinc-100">{t.sessionLabel}</label>
-                    <div className="flex items-center gap-1.5">
-                      <a
-                        href="https://session.thpvip.com"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.12] hover:text-white transition-colors"
-                      >
-                        {lang === "zh" ? "一键导出助手" : "Session Helper"}
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                      <a
-                        href="https://chatgpt.com/api/auth/session"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/12 border border-amber-500/30 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
-                      >
-                        {t.getSession}
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
+                    <label className="text-xs font-semibold text-zinc-100">{credMeta.label}</label>
+                    {credMeta.isGPT && (
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href="https://session.thpvip.com"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/15 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.12] hover:text-white transition-colors"
+                        >
+                          {lang === "zh" ? "一键导出助手" : "Session Helper"}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                        <a
+                          href="https://chatgpt.com/api/auth/session"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/12 border border-amber-500/30 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
+                        >
+                          {t.getSession}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    )}
                   </div>
                   <textarea
                     rows={6}
                     value={sessionText}
                     onChange={(e) => setSessionText(e.target.value)}
-                    placeholder={t.sessionPlaceholder}
+                    placeholder={credMeta.placeholder}
                     className="w-full rounded-xl bg-[#0d0c0b] border border-white/12 p-3.5 text-xs font-mono text-amber-50 placeholder:text-zinc-500 focus:outline-none focus:border-amber-400/70 focus:ring-2 focus:ring-amber-500/15 transition-all resize-none"
                   />
                   <div className="text-xs flex items-center justify-between">
@@ -552,6 +737,40 @@ function RedeemConsoleInner() {
                     </span>
                   </div>
                 </div>
+
+                {activeZovoNativeCaptcha && (
+                  <div className="rounded-xl border border-amber-400/60 bg-amber-500/12 p-4 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <div className="text-sm font-semibold text-amber-200">
+                          支付需完成一次 Stripe 3DS 人机验证
+                        </div>
+                        <p className="text-xs text-amber-100/85">
+                          请在 180 秒内点击下方按钮在当前浏览器完成验证（完成后自动继续订阅；超时未完成系统会自动关闭并释放卡密）。
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={solvingNativeCaptcha}
+                      onClick={() => handleZovoNativeCaptcha(activeOrder.client_order_no)}
+                      className="w-full h-10 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-black font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      {solvingNativeCaptcha ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          正在拉起 Stripe 验证...
+                        </>
+                      ) : (
+                        <>
+                          完成人机验证 (Stripe 3DS)
+                          <ShieldCheck className="h-4 w-4" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
 
                 {activeCaptcha && (
                   <div className="rounded-xl border border-amber-400/60 bg-amber-500/12 p-4 space-y-3">

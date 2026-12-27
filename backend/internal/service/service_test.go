@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +15,7 @@ import (
 	"orbit-shop/backend/internal/model"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/payment"
+	"orbit-shop/backend/internal/zovocard"
 )
 
 func setupTestEnv(t *testing.T, orbitBaseURL string) (*ShopService, *RedeemService, *model.Product) {
@@ -43,8 +47,8 @@ func setupTestEnv(t *testing.T, orbitBaseURL string) (*ShopService, *RedeemServi
 		t.Fatalf("init orbit: %v", err)
 	}
 	payMgr := payment.NewManager(db, cfg.MasterKey)
-	shopSvc := NewShopService(db, cfg, payMgr)
-	redeemSvc := NewRedeemService(db, cfg, orbitClient)
+	shopSvc := NewShopService(db, cfg, payMgr, nil)
+	redeemSvc := NewRedeemService(db, cfg, orbitClient, nil)
 
 	var prod model.Product
 	if err := db.Where("slug = ?", "gpt-plus-ph").First(&prod).Error; err != nil {
@@ -323,5 +327,159 @@ func TestThreeUseCardWithAutoRechargeAndStickyRenewal(t *testing.T) {
 	}
 	if len(rechargeAmounts) != 2 || rechargeAmounts[0] != "11.35" || rechargeAmounts[1] != "10.00" {
 		t.Fatalf("unexpected recharge amounts: %v", rechargeAmounts)
+	}
+}
+
+func TestZovoCardDirectRedeemWebhookAndProxyFulfillment(t *testing.T) {
+	var rechargedAmt float64
+	mockZovo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/gpt-direct/preflight":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"email":"zovo-buyer@example.com","preflight_token":"pf_tok_1","pricing_version":9}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/cards/77":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"card_id":"c77","status":"ACTIVE","available_amount":5.0,"min_recharge":10.0}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/cards/recharge":
+			var body struct {
+				Amount float64 `json:"amount"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			rechargedAmt = body.Amount
+			_, _ = w.Write([]byte(`{"code":0,"msg":"充值成功"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/gpt-direct/orders":
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"code":0,"msg":"accepted","data":{"id":9001,"plan":"plus_auto","status":"queued","stage":"queued","service_fee_minor":15,"currency":"PHP"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/proxy/orders":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":[{"id":1201,"ip":"198.65.71.160:8022:u1:p1","direct_ip":"old-gw.example.net:8001:u1:p1","isp_location":"US-New","isp_location_cn":"美洲-美国-新上架IP","plan_key":"usnew3607560","days":30,"price":4.5,"expire_time":"2027-01-26 16:00:00"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/proxy/ips":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":[{"id":1201,"ip":"198.65.71.160:8022:u1:p1","direct_ip":"fresh-gw.example.net:8001:u1:p1","isp_location":"US-New","isp_location_cn":"美洲-美国-新上架IP","plan_key":"usnew3607560","days":30,"price":4.5,"expire_time":"2027-01-26 16:00:00"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockZovo.Close()
+
+	cfg := &config.Config{
+		AppEnv:                     "development",
+		AppBaseURL:                 "http://127.0.0.1:3012",
+		APIPublicURL:               "http://127.0.0.1:8080",
+		DBDriver:                   "sqlite",
+		DBDSN:                      ":memory:",
+		MasterKey:                  "test-master-key-1234567890",
+		AdminInitUsername:          "admin",
+		AdminInitPassword:          "Admin@123456",
+		SubscriptionMaxConcurrency: 5,
+	}
+	db, err := model.InitDB(cfg)
+	if err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	zovoClient := zovocard.NewClient(zovocard.StoredConfig{
+		Enabled:           true,
+		ActiveEnv:         "sandbox",
+		SandboxAPIKey:     "sk_sbx_123",
+		SandboxWebhookSec: "whsec_sbx_999",
+	})
+	zovoClient.SetOverrideBaseURL(mockZovo.URL)
+
+	orbitClient, _ := orbitcard.NewClient(orbitcard.Config{})
+	payMgr := payment.NewManager(db, cfg.MasterKey)
+	shopSvc := NewShopService(db, cfg, payMgr, zovoClient)
+	redeemSvc := NewRedeemService(db, cfg, orbitClient, zovoClient)
+	ctx := context.Background()
+
+	// 1. ZovoCard GPT Plus Auto product + pooled card #77
+	zovoProd := model.Product{
+		Slug:                "zovo-gpt-plus-auto",
+		Title:               "GPT Plus 半价优先（ZovoCard）",
+		UpstreamProvider:    "zovocard",
+		FulfillmentType:     "subscription",
+		ServiceCode:         "gpt",
+		PlanType:            "plus_auto",
+		PaymentRegion:       "PH",
+		PaymentCurrency:     "PHP",
+		PriceCNY:            "88.00",
+		CardMode:            "pool_or_create",
+		OrbitProductCode:    "P5378OX",
+		InitialCardAmount:   "20.00",
+		RequiredCardBalance: "16.00",
+		CardMaxUsage:        3,
+		AutoRechargeCard:    true,
+		MinRechargeAmount:   "10.00",
+		ReuseAccountCard:    true,
+		StockMode:           "auto_generate",
+		CDKPrefix:           "ZOVO",
+		Enabled:             true,
+	}
+	db.Create(&zovoProd)
+	db.Create(&model.CardPoolItem{
+		UpstreamProvider: "zovocard", OrbitCardID: 77, ProductCode: "P5378OX", Status: "active", MaxUsage: 3,
+	})
+	cdk := model.CDKCode{Code: "ZOVO-TEST-9999", ProductID: zovoProd.ID, Status: "available"}
+	db.Create(&cdk)
+
+	// Submit redemption -> preflight + cardDetail ($5.00 < $16.00) -> auto recharge $11.00 -> create direct order 9001
+	subRes, err := redeemSvc.SubmitRedemption(ctx, SubmitRedeemInput{
+		ProductID:   zovoProd.ID,
+		CDKCode:     cdk.Code,
+		SessionJSON: json.RawMessage(`{"accessToken":"tok_z","user":{"email":"zovo-buyer@example.com"}}`),
+	}, "127.0.0.1")
+	if err != nil || subRes.Order.ZovoOrderID != 9001 || rechargedAmt != 11.0 {
+		t.Fatalf("zovo submit unexpected: err=%v recharged=%.2f res=%+v", err, rechargedAmt, subRes)
+	}
+
+	// Simulate signed ZovoCard gpt_direct.completed webhook
+	whBody := []byte(`{"type":"gpt_direct.completed","event_id":"gpt_direct.completed:9001","order_id":9001,"client_request_id":"` + subRes.Order.ClientOrderNo + `","status":"completed","stage":"completed","final_amount_minor":49107,"currency":"PHP","service_fee_minor":15,"service_fee_status":"settled"}`)
+	mac := hmac.New(sha256.New, []byte("whsec_sbx_999"))
+	mac.Write(whBody)
+	sig := hex.EncodeToString(mac.Sum(nil))
+	if err := redeemSvc.HandleZovoWebhook(ctx, whBody, sig); err != nil {
+		t.Fatalf("zovo webhook failed: %v", err)
+	}
+
+	var updatedOrd model.RedemptionOrder
+	db.First(&updatedOrd, subRes.Order.ID)
+	if updatedOrd.Status != "succeeded" || updatedOrd.PaymentAmount != "491.07" {
+		t.Fatalf("expected webhook to finalize succeeded, got %+v", updatedOrd)
+	}
+	var updatedCard model.CardPoolItem
+	db.Where("upstream_provider = ? AND orbit_card_id = ?", "zovocard", 77).First(&updatedCard)
+	if updatedCard.UsageCount != 1 || updatedCard.Status != "active" {
+		t.Fatalf("expected zovo card usage=1 active, got %+v", updatedCard)
+	}
+
+	// 2. Static residential proxy IP product purchase + automatic fulfillment + live direct_ip refresh
+	proxyProd := model.Product{
+		Slug:             "us-isp-30d",
+		Title:            "美国独享静态住宅家宽 IP（30天）",
+		UpstreamProvider: "zovocard",
+		FulfillmentType:  "proxy_ip",
+		ServiceCode:      "proxy",
+		PlanType:         "usnew3607560",
+		ProxyPlanKey:     "usnew3607560",
+		ProxyISPType:     0,
+		ProxyDays:        30,
+		PriceCNY:         "39.00",
+		Enabled:          true,
+	}
+	db.Create(&proxyProd)
+
+	ordRes, err := shopSvc.CreateOrder(ctx, CreateOrderInput{
+		ProductID:       proxyProd.ID,
+		Quantity:        1,
+		BuyerEmail:      "proxy-buyer@example.com",
+		QueryPassword:   "pass1234",
+		PaymentProvider: "manual_mock",
+		PaymentChannel:  "mock",
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("create proxy order: %v", err)
+	}
+	if err := shopSvc.FulfillPaidOrder(ctx, ordRes.Order.OrderNo, "MOCK-PROXY-1", "39.00", false); err != nil {
+		t.Fatalf("fulfill proxy order: %v", err)
+	}
+	detail, err := shopSvc.QueryOrderByNo(ctx, ordRes.Order.OrderNo, "pass1234", "")
+	if err != nil || len(detail.ProxyItems) != 1 || detail.ProxyItems[0].DirectIP != "fresh-gw.example.net:8001:u1:p1" {
+		t.Fatalf("expected live refreshed direct_ip, got err=%v detail=%+v", err, detail)
 	}
 }

@@ -17,7 +17,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
-import { apiRequest, ShopOrder } from "@/lib/api";
+import { apiRequest, ProxyOrderItem, ShopOrder } from "@/lib/api";
 import {
   StorefrontFooter,
   StorefrontHeader,
@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 interface OrderResult {
   order: ShopOrder;
   cdks: string[];
+  proxy_items?: ProxyOrderItem[];
 }
 
 function OrdersLookupContent() {
@@ -352,7 +353,78 @@ function OrdersLookupContent() {
                     <StatusBadge status={item.order.status} />
                   </div>
 
-                  {item.cdks && item.cdks.length > 0 ? (
+                  {item.proxy_items && item.proxy_items.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {item.proxy_items.map((px) => (
+                        <div
+                          key={px.id}
+                          className="rounded-xl border border-sky-400/25 bg-sky-400/[0.06] p-4 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="size-4 text-sky-400 shrink-0" />
+                              <span className="font-semibold text-white">
+                                {px.isp_location_cn || px.isp_location}
+                              </span>
+                              <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2 py-0.5 font-mono text-[10px] text-sky-200">
+                                HTTP / HTTPS / SOCKS5
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] text-zinc-400">
+                              到期：{px.expire_time}
+                            </span>
+                          </div>
+
+                          <div className="space-y-2 text-xs">
+                            {px.direct_ip && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-emerald-400/[0.07] px-3 py-2">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] text-emerald-300 font-medium">
+                                    推荐中转线路（实时最新）
+                                  </div>
+                                  <code className="font-mono text-xs text-emerald-100 break-all select-all">
+                                    {px.direct_ip}
+                                  </code>
+                                </div>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 rounded-full px-3 text-[11px] border-white/15 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.1] cursor-pointer shrink-0"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(px.direct_ip);
+                                    toast.success("已复制中转代理地址");
+                                  }}
+                                >
+                                  <Copy className="size-3 mr-1" />
+                                  复制中转
+                                </Button>
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2">
+                              <div className="min-w-0">
+                                <div className="text-[10px] text-zinc-400">原始代理地址</div>
+                                <code className="font-mono text-xs text-zinc-200 break-all select-all">
+                                  {px.ip}
+                                </code>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 rounded-full px-3 text-[11px] border-white/15 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.1] cursor-pointer shrink-0"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(px.ip);
+                                  toast.success("已复制原始代理地址");
+                                }}
+                              >
+                                <Copy className="size-3 mr-1" />
+                                复制原始
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : item.cdks && item.cdks.length > 0 ? (
                     <div className="space-y-2">
                       {item.cdks.map((cdk) => (
                         <div
