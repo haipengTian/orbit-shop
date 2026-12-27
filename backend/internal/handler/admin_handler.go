@@ -604,11 +604,29 @@ func (h *AdminHandler) DeleteProduct(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "无效商品 ID")
 		return
 	}
-	if err := h.db.Delete(&model.Product{}, id).Error; err != nil {
-		errJSON(c, http.StatusInternalServerError, "删除失败")
+	var prod model.Product
+	if err := h.db.First(&prod, id).Error; err != nil {
+		errJSON(c, http.StatusNotFound, "商品不存在或已删除")
 		return
 	}
-	writeAuditLog(h.db, c, "product.delete", "product", c.Param("id"), nil)
+	if err := h.db.Transaction(func(tx *gorm.DB) error {
+		freedSlug := fmt.Sprintf("%s-del-%d", prod.Slug, time.Now().Unix())
+		if len(freedSlug) > 64 {
+			freedSlug = freedSlug[len(freedSlug)-64:]
+		}
+		if err := tx.Model(&prod).Updates(map[string]any{
+			"enabled":        false,
+			"show_in_redeem": false,
+			"slug":           freedSlug,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&prod).Error
+	}); err != nil {
+		errJSON(c, http.StatusInternalServerError, "删除失败: "+err.Error())
+		return
+	}
+	writeAuditLog(h.db, c, "product.delete", "product", c.Param("id"), gin.H{"title": prod.Title})
 	okJSON(c, gin.H{"deleted": true})
 }
 

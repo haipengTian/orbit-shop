@@ -15,13 +15,15 @@ import {
 } from "@/components/ui/select";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DataTableFrame, DataTableActionCell } from "@/components/credit/data-table-frame";
-import { AdminEmptyState, AdminPageHeader, StatusBadge, formatMoney } from "@/components/admin/ui-kit";
+import { AdminEmptyState, AdminPageHeader, ConfirmDialog, StatusBadge, formatMoney } from "@/components/admin/ui-kit";
 
 export default function AdminOrdersPage() {
   const [orders, setOrders] = useState<ShopOrder[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [loading, setLoading] = useState(false);
+  const [deliverTarget, setDeliverTarget] = useState<string | null>(null);
+  const [delivering, setDelivering] = useState(false);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -41,14 +43,18 @@ export default function AdminOrdersPage() {
     loadOrders();
   }, [loadOrders]);
 
-  async function manualDeliver(orderNo: string) {
-    if (!window.confirm(`确认已收到订单 ${orderNo} 款项并立即发货 CDK？`)) return;
+  async function confirmManualDeliver() {
+    if (!deliverTarget) return;
+    setDelivering(true);
     try {
-      await apiRequest(`/api/v1/admin/orders/${orderNo}/deliver`, { method: "POST" });
-      toast.success("已人工确认收款并自动发放 CDK");
+      await apiRequest(`/api/v1/admin/orders/${deliverTarget}/deliver`, { method: "POST" });
+      toast.success("已人工确认收款并自动发放");
+      setDeliverTarget(null);
       loadOrders();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "操作失败");
+    } finally {
+      setDelivering(false);
     }
   }
 
@@ -131,15 +137,15 @@ export default function AdminOrdersPage() {
                   <StatusBadge status={o.status} />
                 </TableCell>
                 <DataTableActionCell>
-                  {o.status === "pending_payment" ? (
+                  {o.status === "pending_payment" || o.status === "paid" ? (
                     <Button
                       size="sm"
                       variant="outline"
                       className="h-7 text-[11px]"
-                      onClick={() => manualDeliver(o.order_no)}
+                      onClick={() => setDeliverTarget(o.order_no)}
                     >
                       <CheckCircle2 className="size-3 mr-1 text-emerald-600" />
-                      人工发货
+                      {o.status === "paid" ? "重试交付" : "人工发货"}
                     </Button>
                   ) : (
                     <span className="text-[11px] text-muted-foreground">—</span>
@@ -150,6 +156,20 @@ export default function AdminOrdersPage() {
           )}
         </TableBody>
       </DataTableFrame>
+
+      <ConfirmDialog
+        open={Boolean(deliverTarget)}
+        onOpenChange={(o) => !o && setDeliverTarget(null)}
+        title="确认人工收款并立即发货？"
+        description={
+          deliverTarget
+            ? `确认已收到订单 ${deliverTarget} 的款项后，系统将立即发放对应 CDK 或自动采购家宽 IP。`
+            : undefined
+        }
+        confirmText="确认发货"
+        loading={delivering}
+        onConfirm={confirmManualDeliver}
+      />
     </div>
   );
 }

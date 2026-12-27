@@ -25,6 +25,7 @@ import {
   ChevronDown,
   ArrowUpRight,
   Globe,
+  TrendingDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -74,6 +75,7 @@ interface NavItem {
 const navFinance: NavItem[] = [
   { href: "/admin", label: "总览与余额", icon: LayoutDashboard, exact: true },
   { href: "/admin/zovocard", label: "ZovoCard 中台", icon: Globe },
+  { href: "/admin/pricing", label: "全球低价与汇率", icon: TrendingDown },
   { href: "/admin/cards", label: "Orbitcard 卡池", icon: CreditCard },
   { href: "/admin/transactions", label: "交易明细与流水", icon: ArrowLeftRight },
   { href: "/admin/redemptions", label: "订阅与兑换任务", icon: Zap },
@@ -89,6 +91,7 @@ const navCommerce: NavItem[] = [
 const navExternal: NavItem[] = [
   { href: "/", label: "客户端发卡商城", icon: Store },
   { href: "/redeem", label: "CDK 激活控制台", icon: Sparkles },
+  { href: "/pricing", label: "公开行情看板", icon: TrendingDown },
 ];
 
 const allNav: NavItem[] = [...navFinance, ...navCommerce];
@@ -329,58 +332,58 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       style={{ "--header-height": "56px" } as React.CSSProperties}
     >
       <AdminSidebar user={user} onLogout={handleLogout} />
-      <SidebarInset className="flex flex-col min-w-0 h-screen bg-background">
-        <header className="flex h-(--header-height) shrink-0 items-center bg-background border-b border-border/50 px-4 md:px-0 sticky top-0 z-30">
-          <div
-            className={`flex w-full items-center justify-between gap-4 transition-all duration-300 ease-in-out ${
-              !isFullWidth ? "max-w-[1320px]" : "max-w-full"
-            } mx-auto md:px-8 lg:px-12`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <SidebarTrigger className="md:hidden" />
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <img
-                  src="/brand-logo.png?v=3"
-                  alt=""
-                  aria-hidden="true"
-                  className="hidden sm:block size-5 rounded-md object-cover ring-1 ring-border/70 shrink-0"
-                />
-                <span className="hidden sm:inline">瓜皮发卡</span>
-                <span className="hidden sm:inline text-border">/</span>
-                <span className="text-sm font-medium text-foreground truncate">{currentLabel}</span>
+      <SidebarInset className="flex flex-col min-w-0 h-screen bg-background overflow-hidden">
+        <div className="flex flex-1 flex-col bg-background overflow-y-auto overflow-x-hidden min-w-0 [scrollbar-gutter:stable]">
+          <header className="flex h-(--header-height) shrink-0 items-center bg-background/95 backdrop-blur border-b border-border/50 px-4 md:px-0 sticky top-0 z-30">
+            <div
+              className={`flex w-full items-center justify-between gap-4 transition-all duration-300 ease-in-out ${
+                !isFullWidth ? "max-w-[1320px]" : "max-w-full"
+              } mx-auto md:px-8 lg:px-12`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SidebarTrigger className="md:hidden" />
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <img
+                    src="/brand-logo.png?v=3"
+                    alt=""
+                    aria-hidden="true"
+                    className="hidden sm:block size-5 rounded-md object-cover ring-1 ring-border/70 shrink-0"
+                  />
+                  <span className="hidden sm:inline">瓜皮发卡</span>
+                  <span className="hidden sm:inline text-border">/</span>
+                  <span className="text-sm font-medium text-foreground truncate">{currentLabel}</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground hidden md:inline-flex"
+                  onClick={() => setIsFullWidth(!isFullWidth)}
+                  title={isFullWidth ? "收窄内容区" : "切换全宽视图"}
+                  aria-label="切换全宽视图"
+                >
+                  {isFullWidth ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                  onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+                  title="切换明暗主题"
+                  aria-label="切换明暗主题"
+                >
+                  {mounted && resolvedTheme === "dark" ? (
+                    <Sun className="size-4" />
+                  ) : (
+                    <Moon className="size-4" />
+                  )}
+                </Button>
               </div>
             </div>
+          </header>
 
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-8 text-muted-foreground hover:text-foreground hidden md:inline-flex"
-                onClick={() => setIsFullWidth(!isFullWidth)}
-                title={isFullWidth ? "收窄内容区" : "切换全宽视图"}
-                aria-label="切换全宽视图"
-              >
-                {isFullWidth ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-8 text-muted-foreground hover:text-foreground"
-                onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-                title="切换明暗主题"
-                aria-label="切换明暗主题"
-              >
-                {mounted && resolvedTheme === "dark" ? (
-                  <Sun className="size-4" />
-                ) : (
-                  <Moon className="size-4" />
-                )}
-              </Button>
-            </div>
-          </div>
-        </header>
-
-        <div className="flex flex-1 flex-col bg-background overflow-y-auto overflow-x-hidden min-w-0">
           <div
             className={`w-full mx-auto px-4 sm:px-6 md:px-8 lg:px-12 py-6 min-w-0 transition-all duration-300 ease-in-out ${
               !isFullWidth ? "max-w-[1320px]" : "max-w-full"
@@ -390,7 +393,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               key={pathname}
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25, ease: "easeOut" }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
               className="w-full"
             >
               {children}

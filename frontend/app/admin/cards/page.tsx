@@ -47,6 +47,7 @@ import { DataTableFrame, DataTableActionCell } from "@/components/credit/data-ta
 import {
   AdminEmptyState,
   AdminPageHeader,
+  ConfirmDialog,
   CREDIT_TABS_LIST,
   CREDIT_TAB_TRIGGER,
   StatusBadge,
@@ -239,6 +240,8 @@ export default function AdminCardsPage() {
     action: "recharge",
     amount: "20.00",
   });
+  const [deleteCardId, setDeleteCardId] = useState<number | null>(null);
+  const [deletingCard, setDeletingCard] = useState(false);
 
   const loadOrbitCards = useCallback(async () => {
     setLoading(true);
@@ -359,15 +362,19 @@ export default function AdminCardsPage() {
     }
   }
 
-  async function handleDelete(cardId: number) {
-    if (!window.confirm(`确认删除卡 #${cardId}？删除不可恢复！`)) return;
+  async function confirmDeleteCard() {
+    if (!deleteCardId) return;
+    setDeletingCard(true);
     try {
-      await apiRequest(`/api/v1/admin/orbit/cards/${cardId}/delete`, { method: "POST" });
+      await apiRequest(`/api/v1/admin/orbit/cards/${deleteCardId}/delete`, { method: "POST" });
       toast.success("已提交删卡申请");
+      setDeleteCardId(null);
       loadOrbitCards();
       loadPool();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删卡失败");
+    } finally {
+      setDeletingCard(false);
     }
   }
 
@@ -649,7 +656,7 @@ export default function AdminCardsPage() {
                             className="size-7 text-destructive"
                             title="删除卡片"
                             aria-label={`删除卡 #${cid}`}
-                            onClick={() => handleDelete(cid)}
+                            onClick={() => setDeleteCardId(cid)}
                           >
                             <Trash2 className="size-3.5" />
                           </Button>
@@ -1380,6 +1387,16 @@ export default function AdminCardsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={Boolean(deleteCardId)}
+        onOpenChange={(o) => !o && setDeleteCardId(null)}
+        title={`确认删除 Orbitcard 卡 #${deleteCardId ?? ""}？`}
+        description="删除不可恢复，剩余可用余额将按上游渠道规则退回钱包。"
+        confirmText="确认删卡"
+        destructive
+        loading={deletingCard}
+        onConfirm={confirmDeleteCard}
+      />
     </div>
   );
 }

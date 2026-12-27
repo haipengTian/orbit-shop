@@ -30,6 +30,7 @@ import { DataTableFrame, DataTableActionCell } from "@/components/credit/data-ta
 import {
   AdminEmptyState,
   AdminPageHeader,
+  ConfirmDialog,
   StatusBadge,
   cardModeLabel,
   formatMoney,
@@ -98,6 +99,8 @@ export default function AdminProductsPage() {
   const [regions, setRegions] = useState<{ code: string; default: boolean }[]>([]);
   const [editing, setEditing] = useState<Partial<Product> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadProducts = useCallback(async () => {
     try {
@@ -166,18 +169,26 @@ export default function AdminProductsPage() {
     }
   }
 
-  async function handleDelete(id: number) {
-    if (!window.confirm("确定删除该商品？")) return;
-    await apiRequest(`/api/v1/admin/products/${id}`, { method: "DELETE" });
-    toast.success("已删除");
-    loadProducts();
+  async function confirmDeleteProduct() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiRequest(`/api/v1/admin/products/${deleteTarget.id}`, { method: "DELETE" });
+      toast.success(`已删除商品「${deleteTarget.title}」`);
+      setDeleteTarget(null);
+      loadProducts();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   return (
     <div className="space-y-6 pb-8">
       <AdminPageHeader
-        title="商品与 Orbitcard 套餐映射"
-        description="统一管理商城 SKU 售价、Orbitcard 订阅套餐/支付地区、选卡策略与兑换台档位"
+        title="商品与双上游套餐配置"
+        description="统一管理商城 SKU 售价、Orbitcard / ZovoCard 通道、一卡多充策略与静态家宽 IP 商品"
         actions={
           <>
             <Button variant="outline" size="sm" className="h-8 text-xs" onClick={syncOrbitPlans}>
@@ -286,7 +297,7 @@ export default function AdminProductsPage() {
                       className="size-7 text-destructive"
                       title="删除商品"
                       aria-label={`删除 ${p.title}`}
-                      onClick={() => handleDelete(p.id)}
+                      onClick={() => setDeleteTarget(p)}
                     >
                       <Trash2 className="size-3.5" />
                     </Button>
@@ -729,6 +740,21 @@ export default function AdminProductsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+        title="确认删除该商品？"
+        description={
+          deleteTarget
+            ? `即将删除「${deleteTarget.title}」，该商品会立即从商城和兑换台下架移除，已有历史订单记录会自动保留。`
+            : undefined
+        }
+        confirmText="确认删除"
+        destructive
+        loading={deleting}
+        onConfirm={confirmDeleteProduct}
+      />
     </div>
   );
 }

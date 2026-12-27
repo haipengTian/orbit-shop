@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import {
   Globe,
   RefreshCw,
@@ -24,6 +25,7 @@ import {
   RotateCcw,
   ShoppingBag,
   Database,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -53,6 +55,7 @@ import { DataTableFrame, DataTableActionCell } from "@/components/credit/data-ta
 import {
   AdminEmptyState,
   AdminPageHeader,
+  ConfirmDialog,
   CREDIT_TABS_LIST,
   CREDIT_TAB_TRIGGER,
   StatusBadge,
@@ -258,6 +261,8 @@ export default function AdminZovoCardPage() {
     action: "recharge" | "refund";
     amount: string;
   }>({ open: false, cardId: 0, action: "recharge", amount: "20" });
+  const [deleteCardId, setDeleteCardId] = useState<number | null>(null);
+  const [deletingCard, setDeletingCard] = useState(false);
 
   // Global GPT Pricing & FX
   const [gptPrices, setGptPrices] = useState<GPTPriceRow[]>([]);
@@ -514,17 +519,21 @@ export default function AdminZovoCardPage() {
     }
   }
 
-  async function deleteCard(cardId: number) {
-    if (!window.confirm(`确认永久删除 ZovoCard #${cardId}？剩余余额将退回钱包`)) return;
+  async function confirmDeleteZovoCard() {
+    if (!deleteCardId) return;
+    setDeletingCard(true);
     try {
-      const res = await apiRequest<{ pending?: boolean }>(`/api/v1/admin/zovo/cards/${cardId}/delete`, {
+      const res = await apiRequest<{ pending?: boolean }>(`/api/v1/admin/zovo/cards/${deleteCardId}/delete`, {
         method: "POST",
       });
       toast.success(res.pending ? "删卡已受理（异步确认中）" : "删卡成功，余额已退回");
+      setDeleteCardId(null);
       loadCardsAndPool(true);
       loadConfigAndBalance();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删卡失败");
+    } finally {
+      setDeletingCard(false);
     }
   }
 
@@ -1009,7 +1018,7 @@ export default function AdminZovoCardPage() {
                         <Button size="sm" variant="outline" className="h-6 text-[11px] px-2 mx-1" onClick={() => addCardToZovoPool(c)}>
                           入池
                         </Button>
-                        <Button size="icon" variant="ghost" className="size-7 text-destructive" title="删卡" onClick={() => deleteCard(c.id)}>
+                        <Button size="icon" variant="ghost" className="size-7 text-destructive" title="删卡" onClick={() => setDeleteCardId(c.id)}>
                           <Trash2 className="size-3.5" />
                         </Button>
                       </div>
@@ -1081,9 +1090,20 @@ export default function AdminZovoCardPage() {
                 刷新行情
               </Button>
             </div>
-            <span className="text-[11px] text-muted-foreground">
-              服务端缓存 10 分钟，按你账户可见最便宜 BIN 实时反推美元实付
-            </span>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
+                <Link href="/admin/pricing">
+                  独立页面查看
+                  <ExternalLink className="size-3 ml-1.5" />
+                </Link>
+              </Button>
+              <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
+                <Link href="/pricing" target="_blank" rel="noopener noreferrer">
+                  公开分享页
+                  <ExternalLink className="size-3 ml-1.5" />
+                </Link>
+              </Button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1148,7 +1168,7 @@ export default function AdminZovoCardPage() {
                     </TableCell>
                     <TableCell className="px-4 py-2 font-mono text-xs text-muted-foreground">
                       {row.card_price
-                        ? `${row.card_price.bin || "USD"} (1 USD = ${row.card_price.units_per_usd})`
+                        ? `${row.card_price.bin || "USD"} (1 USD = ${Number(row.card_price.units_per_usd).toFixed(4)})`
                         : "-"}
                     </TableCell>
                   </TableRow>
@@ -1640,6 +1660,17 @@ export default function AdminZovoCardPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteCardId)}
+        onOpenChange={(o) => !o && setDeleteCardId(null)}
+        title={`确认永久删除 ZovoCard #${deleteCardId ?? ""}？`}
+        description="删除不可恢复，卡内剩余可用余额将全额退回平台钱包。"
+        confirmText="确认删卡"
+        destructive
+        loading={deletingCard}
+        onConfirm={confirmDeleteZovoCard}
+      />
     </div>
   );
 }

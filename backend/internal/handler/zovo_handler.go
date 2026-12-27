@@ -517,6 +517,47 @@ func (h *ZovoHandler) FXIntraday(c *gin.Context) {
 	c.Data(http.StatusOK, "application/json", []byte(`{"code":0,"msg":"ok","data":`+string(raw)+`}`))
 }
 
+// PublicPricingFX serves a cached read-only snapshot of global GPT tax-free pricing, BIN real FX, and intraday currency drops.
+func (h *ZovoHandler) PublicPricingFX(c *gin.Context) {
+	if !h.zovo.IsConfigured() {
+		okJSON(c, gin.H{
+			"configured": false,
+			"active_env": h.zovo.ActiveEnv(),
+			"pricing":    gin.H{"prices": []any{}},
+			"card_bins":  gin.H{"rates": []any{}},
+			"intraday":   gin.H{"ranking": []any{}},
+		})
+		return
+	}
+	ctx := c.Request.Context()
+	plan := c.DefaultQuery("plan", "go,plus,pro_5x,pro_20x,pro_50x")
+	bin := c.DefaultQuery("bin", "lowest")
+
+	pricingRaw, pErr := h.zovo.GetGPTPricing(ctx, plan, "", bin)
+	binsRaw, _ := h.zovo.GetCardBinRates(ctx, "", "")
+	intradayRaw, _ := h.zovo.GetFXIntraday(ctx, "")
+	if pErr != nil {
+		errJSON(c, http.StatusBadGateway, pErr.Error())
+		return
+	}
+
+	var pricingObj, binsObj, intradayObj any
+	_ = json.Unmarshal(pricingRaw, &pricingObj)
+	if len(binsRaw) > 0 {
+		_ = json.Unmarshal(binsRaw, &binsObj)
+	}
+	if len(intradayRaw) > 0 {
+		_ = json.Unmarshal(intradayRaw, &intradayObj)
+	}
+	okJSON(c, gin.H{
+		"configured": true,
+		"active_env": h.zovo.ActiveEnv(),
+		"pricing":    pricingObj,
+		"card_bins":  binsObj,
+		"intraday":   intradayObj,
+	})
+}
+
 // --- Static Residential Proxy IP Management ---
 
 func (h *ZovoHandler) ProxyPlans(c *gin.Context) {

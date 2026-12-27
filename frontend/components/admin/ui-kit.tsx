@@ -1,7 +1,17 @@
 "use client";
 
 import * as React from "react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 export const CREDIT_TABS_LIST =
   "flex h-auto p-0 gap-6 rounded-none w-full bg-transparent justify-start border-b border-border overflow-x-auto overflow-y-hidden";
@@ -236,5 +246,70 @@ export function AdminEmptyState({
       )}
       {action && <div className="mt-4">{action}</div>}
     </div>
+  );
+}
+
+export function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  confirmText = "确认",
+  cancelText = "取消",
+  destructive = false,
+  loading = false,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description?: string;
+  confirmText?: string;
+  cancelText?: string;
+  destructive?: boolean;
+  loading?: boolean;
+  onConfirm: () => void | Promise<void>;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={(o) => !loading && onOpenChange(o)}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base">
+            {destructive && (
+              <span className="inline-flex size-7 items-center justify-center rounded-full bg-destructive/10 text-destructive shrink-0">
+                <AlertTriangle className="size-4" />
+              </span>
+            )}
+            <span>{title}</span>
+          </DialogTitle>
+          {description && (
+            <DialogDescription className="pt-1 text-xs leading-relaxed">
+              {description}
+            </DialogDescription>
+          )}
+        </DialogHeader>
+        <DialogFooter className="gap-2 sm:gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={loading}
+            onClick={() => onOpenChange(false)}
+          >
+            {cancelText}
+          </Button>
+          <Button
+            type="button"
+            variant={destructive ? "destructive" : "default"}
+            size="sm"
+            disabled={loading}
+            onClick={() => onConfirm()}
+          >
+            {loading && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
+            {confirmText}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

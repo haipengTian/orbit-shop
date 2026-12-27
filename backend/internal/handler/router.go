@@ -54,6 +54,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			shop.GET("/products", shopH.ListProducts)
 			shop.GET("/products/:slug", shopH.GetProduct)
 			shop.GET("/payment-channels", shopH.ListPaymentChannels)
+			shop.GET("/pricing-fx", zovoH.PublicPricingFX)
 			shop.POST("/orders", orderLimiter.Middleware("shop_order"), shopH.CreateOrder)
 			shop.POST("/orders/query", orderLimiter.Middleware("shop_query"), shopH.QueryOrder)
 		}

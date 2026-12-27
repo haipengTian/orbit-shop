@@ -2,6 +2,8 @@ package model
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type AdminUser struct {
@@ -66,9 +68,10 @@ type Product struct {
 	SupportMarkdown   string    `gorm:"type:text" json:"support_markdown"`
 	ShowInRedeem      bool      `gorm:"default:true;not null" json:"show_in_redeem"`
 	Enabled           bool      `gorm:"default:true;not null;index" json:"enabled"`
-	SortOrder         int       `gorm:"default:100;not null" json:"sort_order"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	SortOrder           int            `gorm:"default:100;not null" json:"sort_order"`
+	CreatedAt           time.Time      `json:"created_at"`
+	UpdatedAt           time.Time      `json:"updated_at"`
+	DeletedAt           gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // CDKCode tracks each license/redemption key.
