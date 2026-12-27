@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,6 +26,12 @@ type ZovoHandler struct {
 	cfg    *config.Config
 	zovo   *zovocard.Client
 	redeem *service.RedeemService
+
+	fxMu        sync.RWMutex
+	fxCacheRate float64
+	fxCacheSrc  string
+	fxCacheAt   string
+	fxCacheExp  time.Time
 }
 
 func NewZovoHandler(db *gorm.DB, cfg *config.Config, zovo *zovocard.Client, redeem *service.RedeemService) *ZovoHandler {
@@ -444,11 +451,161 @@ func (h *ZovoHandler) DirectCatalog(c *gin.Context) {
 		}(i, prod)
 	}
 	wg.Wait()
+
+	usdCnyRate, usdCnySrc, usdCnyAt, fxMap := h.fetchLiveFXSummary(c.Request.Context())
+
 	okJSON(c, gin.H{
 		"configured": true,
 		"active_env": h.zovo.ActiveEnv(),
-		"products":   results,
+		"usd_cny": gin.H{
+			"rate":       usdCnyRate,
+			"source":     usdCnySrc,
+			"updated_at": usdCnyAt,
+		},
+		"fx_rates": fxMap,
+		"products": results,
 	})
+}
+
+func (h *ZovoHandler) fetchLiveFXSummary(ctx context.Context) (float64, string, string, map[string]float64) {
+	fxMap := map[string]float64{}
+	var cnyRate float64
+	var cnySrc, cnyAt string
+
+	// 1. Try ZovoCard 5-min intraday CNY feed first
+	if raw, err := h.zovo.GetFXIntraday(ctx, "CNY"); err == nil && len(raw) > 0 {
+		var intra struct {
+			SourceLabel string `json:"source_label"`
+			LastAt      string `json:"last_at"`
+			Selected    *struct {
+				Currency           string  `json:"currency"`
+				CurrentUnitsPerUSD float64 `json:"current_units_per_usd"`
+			} `json:"selected"`
+			Ranking []struct {
+				Currency           string  `json:"currency"`
+				CurrentUnitsPerUSD float64 `json:"current_units_per_usd"`
+			} `json:"ranking"`
+		}
+		if json.Unmarshal(raw, &intra) == nil {
+			for _, r := range intra.Ranking {
+				if r.Currency != "" && r.CurrentUnitsPerUSD > 0 {
+					fxMap[strings.ToUpper(r.Currency)] = r.CurrentUnitsPerUSD
+				}
+			}
+			if intra.Selected != nil && intra.Selected.CurrentUnitsPerUSD > 0 {
+				cnyRate = intra.Selected.CurrentUnitsPerUSD
+				cnySrc = "ZovoCard 日内实时汇率"
+				if intra.SourceLabel != "" {
+					cnySrc += " (" + intra.SourceLabel + ")"
+				}
+				cnyAt = intra.LastAt
+			} else if v, ok := fxMap["CNY"]; ok && v > 0 {
+				cnyRate = v
+				cnySrc = "ZovoCard 日内实时汇率"
+				cnyAt = intra.LastAt
+			}
+		}
+	}
+
+	// 2. Fetch ZovoCard reference rates for CNY, JPY, PHP, EUR, GBP, CLP, EGP
+	if raw, err := h.zovo.GetFXRates(ctx, "CNY,JPY,PHP,EUR,GBP,CLP,EGP"); err == nil && len(raw) > 0 {
+		var ref struct {
+			Source    string `json:"source"`
+			FetchedAt string `json:"fetched_at"`
+			Rates     []struct {
+				Currency    string  `json:"currency"`
+				UnitsPerUSD float64 `json:"units_per_usd"`
+				RateDate    string  `json:"rate_date"`
+			} `json:"rates"`
+		}
+		if json.Unmarshal(raw, &ref) == nil {
+			for _, r := range ref.Rates {
+				cur := strings.ToUpper(r.Currency)
+				if r.UnitsPerUSD > 0 {
+					if _, exists := fxMap[cur]; !exists {
+						fxMap[cur] = r.UnitsPerUSD
+					}
+					if cur == "CNY" && cnyRate <= 0 {
+						cnyRate = r.UnitsPerUSD
+						cnySrc = "ZovoCard 参考汇率"
+						if ref.Source != "" {
+							cnySrc += " (" + ref.Source + ")"
+						}
+						if ref.FetchedAt != "" {
+							cnyAt = ref.FetchedAt
+						} else {
+							cnyAt = r.RateDate
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Fallback to cached public live FX feed if ZovoCard didn't include CNY
+	if cnyRate <= 0 {
+		now := time.Now()
+		h.fxMu.RLock()
+		if h.fxCacheRate > 0 && h.fxCacheExp.After(now) {
+			cnyRate = h.fxCacheRate
+			cnySrc = h.fxCacheSrc
+			cnyAt = h.fxCacheAt
+		}
+		h.fxMu.RUnlock()
+
+		if cnyRate <= 0 {
+			reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "https://open.er-api.com/v6/latest/USD", nil); err == nil {
+				if resp, err := http.DefaultClient.Do(req); err == nil {
+					defer resp.Body.Close()
+					if body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10)); err == nil {
+						var er struct {
+							Result     string             `json:"result"`
+							TimeUpdate string             `json:"time_last_update_utc"`
+							Rates      map[string]float64 `json:"rates"`
+						}
+						if json.Unmarshal(body, &er) == nil && er.Rates["CNY"] > 0 {
+							cnyRate = er.Rates["CNY"]
+							cnySrc = "实时国际外汇参考 (open.er-api)"
+							cnyAt = er.TimeUpdate
+							for _, k := range []string{"CNY", "JPY", "PHP", "EUR", "GBP", "CLP", "EGP"} {
+								if v := er.Rates[k]; v > 0 {
+									if _, exists := fxMap[k]; !exists {
+										fxMap[k] = v
+									}
+								}
+							}
+							h.fxMu.Lock()
+							h.fxCacheRate = cnyRate
+							h.fxCacheSrc = cnySrc
+							h.fxCacheAt = cnyAt
+							h.fxCacheExp = now.Add(30 * time.Minute)
+							h.fxMu.Unlock()
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if cnyRate > 0 {
+		fxMap["CNY"] = cnyRate
+	}
+	return cnyRate, cnySrc, cnyAt, fxMap
+}
+
+func (h *ZovoHandler) FXRates(c *gin.Context) {
+	if !h.zovo.IsConfigured() {
+		okJSON(c, gin.H{"configured": false, "rates": []any{}})
+		return
+	}
+	raw, err := h.zovo.GetFXRates(c.Request.Context(), c.Query("currency"))
+	if err != nil {
+		errJSON(c, http.StatusBadGateway, err.Error())
+		return
+	}
+	c.Data(http.StatusOK, "application/json", []byte(`{"code":0,"msg":"ok","data":`+string(raw)+`}`))
 }
 
 func (h *ZovoHandler) DirectOrders(c *gin.Context) {

@@ -261,6 +261,9 @@ interface CatalogRowItem {
   label: string;
   currency: string;
   region: string;
+  localPriceText?: string;
+  regionNote?: string;
+  isLowestRegion?: boolean;
   estUSD: number;
   serviceFeeUSD: number;
   purchasable: boolean;
@@ -336,18 +339,75 @@ const PRODUCT_META: Record<
   },
 };
 
-function estimatePlanUSD(product: string, plan: ZovoRegistryPlan, regions?: ZovoCatalogEntry["data"]): number {
+function resolveGeminiLowestRegion(
+  planKey: string,
+  regions: ZovoCatalogEntry["data"] | undefined,
+  fxRates: Record<string, number>,
+  binRates: CardBinRateRow[]
+): { region: string; currency: string; usd: number; localText?: string; note?: string; isLowest: boolean } | null {
+  const list = regions?.payment_regions || [];
+  if (list.length === 0) return null;
+
+  const candidates: { region: string; currency: string; usd: number; localText: string }[] = [];
+  for (const reg of list) {
+    const gp = reg.gemini_plans?.[planKey];
+    if (!gp) continue;
+    const country = (reg.country || reg.code || "").toUpperCase();
+    const cur = (gp.currency || reg.currency || "USD").toUpperCase();
+    const localAmt = gp.amount_micros > 0 ? gp.amount_micros / 1_000_000 : 0;
+
+    let usd = 0;
+    if (cur === "USD" && localAmt > 0) {
+      usd = localAmt;
+    } else if (localAmt > 0) {
+      // Prefer real best BIN FX rate for this currency if observed; fallback to live FX rate; then Zovo approx
+      const matchingBins = binRates.filter((b) => b.currency.toUpperCase() === cur && b.units_per_usd > 0);
+      const bestBinUnits = matchingBins.length > 0 ? Math.max(...matchingBins.map((b) => b.units_per_usd)) : 0;
+      const unitsPerUSD = bestBinUnits || fxRates[cur] || 0;
+      if (unitsPerUSD > 0) {
+        usd = localAmt / unitsPerUSD;
+      } else if (gp.usd_approx_minor > 0) {
+        usd = gp.usd_approx_minor / 100;
+      }
+    } else if (gp.usd_approx_minor > 0) {
+      usd = gp.usd_approx_minor / 100;
+    }
+
+    if (usd > 0 && country) {
+      const sym = cur === "JPY" ? "¥" : cur === "USD" ? "$" : `${cur} `;
+      const localText =
+        cur === "JPY" ? `${sym}${Math.round(localAmt).toLocaleString()}` : `${sym}${localAmt > 0 ? localAmt.toFixed(2) : usd.toFixed(2)}`;
+      candidates.push({ region: country, currency: cur, usd, localText });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.usd - b.usd);
+  const best = candidates[0];
+  const otherSummary = candidates
+    .slice(1)
+    .map((c) => `${c.region} $${c.usd.toFixed(2)}`)
+    .join(" / ");
+  return {
+    region: best.region,
+    currency: best.currency,
+    usd: best.usd,
+    localText: best.localText,
+    note: otherSummary ? `低于 ${otherSummary}` : undefined,
+    isLowest: candidates.length > 1,
+  };
+}
+
+function estimatePlanUSD(
+  product: string,
+  plan: ZovoRegistryPlan,
+  fxRates: Record<string, number>
+): number {
   const cur = (plan.checkout_currency || "USD").toUpperCase();
   const minor = plan.checkout_amount_minor || 0;
-  if (product === "gemini" && regions?.payment_regions) {
-    const usReg = regions.payment_regions.find((r) => (r.country || r.code) === "US") || regions.payment_regions[0];
-    const gp = usReg?.gemini_plans?.[plan.key];
-    if (gp?.usd_approx_minor) return gp.usd_approx_minor / 100;
-  }
   if (cur === "USD" && minor > 0) return minor / 100;
-  if (cur === "PHP" && minor > 0) return minor / 100 / 58.5;
-  if (cur === "JPY" && minor > 0) return minor / 155;
-  // Fallback catalog reference for known Gemini plans if registry omits checkout_amount_minor
+  if (cur === "JPY" && minor > 0) return minor / (fxRates.JPY || 155);
+  if (cur === "PHP" && minor > 0) return minor / 100 / (fxRates.PHP || 58.5);
   const fallbackMap: Record<string, number> = {
     ai_plus_monthly: 4.99,
     ai_pro_monthly: 19.99,
@@ -493,7 +553,9 @@ export default function AdminZovoCardPage() {
   const [catalogFilter, setCatalogFilter] = useState("all");
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [defaultCardProductCode, setDefaultCardProductCode] = useState("");
-  const [fxRateCNY, setFxRateCNY] = useState("7.30");
+  const [fxRateCNY, setFxRateCNY] = useState("7.20");
+  const [fxMeta, setFxMeta] = useState<{ source: string; updatedAt: string } | null>(null);
+  const [liveFxRates, setLiveFxRates] = useState<Record<string, number>>({});
   const [openCardFeeUSD, setOpenCardFeeUSD] = useState("1.50");
   const [cardMaxUsesForCost, setCardMaxUsesForCost] = useState("3");
   const [rechargeFeePct, setRechargeFeePct] = useState("0");
@@ -575,15 +637,32 @@ export default function AdminZovoCardPage() {
     setLoadingCatalog(true);
     try {
       const [catRes, localRes, prodRes, fxRes] = await Promise.allSettled([
-        apiRequest<{ products?: ZovoCatalogEntry[] }>("/api/v1/admin/zovo/direct/catalog"),
+        apiRequest<{
+          products?: ZovoCatalogEntry[];
+          usd_cny?: { rate?: number; source?: string; updated_at?: string };
+          fx_rates?: Record<string, number>;
+        }>("/api/v1/admin/zovo/direct/catalog"),
         apiRequest<{ list?: { upstream_provider?: string; service_code?: string; plan_type?: string }[] }>(
           "/api/v1/admin/products"
         ),
         apiRequest<ZovoCardProduct[]>("/api/v1/admin/zovo/products"),
-        apiRequest<{ pricing?: { prices?: GPTPriceRow[] } }>("/api/v1/admin/zovo/pricing-fx"),
+        apiRequest<{ pricing?: { prices?: GPTPriceRow[] }; card_bins?: { rates?: CardBinRateRow[] } }>(
+          "/api/v1/admin/zovo/pricing-fx"
+        ),
       ]);
       if (catRes.status === "fulfilled") {
         setCatalogEntries(catRes.value.products || []);
+        if (catRes.value.fx_rates) {
+          setLiveFxRates(catRes.value.fx_rates);
+        }
+        const liveRate = catRes.value.usd_cny?.rate;
+        if (liveRate && liveRate > 1) {
+          setFxRateCNY(liveRate.toFixed(3));
+          setFxMeta({
+            source: catRes.value.usd_cny?.source || "实时参考汇率",
+            updatedAt: catRes.value.usd_cny?.updated_at || "",
+          });
+        }
       }
       if (localRes.status === "fulfilled") {
         const set = new Set<string>();
@@ -605,8 +684,13 @@ export default function AdminZovoCardPage() {
           setRechargeFeePct(String(Number((cheapestCard.recharge_fee || 0) * 100).toFixed(2)));
         }
       }
-      if (fxRes.status === "fulfilled" && fxRes.value.pricing?.prices?.length) {
-        setGptPrices(fxRes.value.pricing.prices);
+      if (fxRes.status === "fulfilled") {
+        if (fxRes.value.pricing?.prices?.length) {
+          setGptPrices(fxRes.value.pricing.prices);
+        }
+        if (fxRes.value.card_bins?.rates?.length) {
+          setBinRates(fxRes.value.card_bins.rates);
+        }
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "加载多产品目录失败");
@@ -907,9 +991,24 @@ export default function AdminZovoCardPage() {
     }
   }
 
+  // Supported GPT direct regions from ZovoCard (typically PH, US, JP, CL, EG)
+  const gptSupportedCountries = (() => {
+    const gptEntry = catalogEntries.find((e) => e.product === "gpt");
+    const regs = gptEntry?.data?.payment_regions || [];
+    const set = new Set<string>();
+    regs.forEach((r) => {
+      const code = (r.country || r.code || "").toUpperCase();
+      if (code) set.add(code);
+    });
+    return set;
+  })();
+
   const lowestGptPriceMap = (() => {
-    const map: Record<string, { usd: number; country: string; currency: string; bin: string }> = {};
+    const map: Record<string, { usd: number; country: string; currency: string; bin: string; localText: string }> = {};
     for (const row of gptPrices) {
+      if (gptSupportedCountries.size > 0 && !gptSupportedCountries.has(row.country_code.toUpperCase())) {
+        continue;
+      }
       const usd = row.card_price?.usd_amount ?? row.usd_amount ?? 0;
       if (usd <= 0) continue;
       if (!map[row.plan] || usd < map[row.plan].usd) {
@@ -918,6 +1017,7 @@ export default function AdminZovoCardPage() {
           country: row.country_code,
           currency: row.currency,
           bin: row.card_price?.bin || "",
+          localText: `${row.currency_symbol || ""}${row.amount}`,
         };
       }
     }
@@ -930,26 +1030,49 @@ export default function AdminZovoCardPage() {
       .filter((r) => r.purchasable !== false)
       .map((r) => {
         const isGPT = entry.product === "gpt";
+        const isGemini = entry.product === "gemini";
         let region = isGPT ? "PH" : "US";
         let currency = isGPT ? "PHP" : (r.checkout_currency || "USD");
-        let estUSD = estimatePlanUSD(entry.product, r, entry.data);
+        let estUSD = estimatePlanUSD(entry.product, r, liveFxRates);
+        let localPriceText: string | undefined;
+        let regionNote: string | undefined;
+        let isLowestRegion = false;
 
-        // Use real lowest global channel price for GPT plans when available
-        if (isGPT) {
+        if (isGemini) {
+          const bestGem = resolveGeminiLowestRegion(r.key, entry.data, liveFxRates, binRates);
+          if (bestGem) {
+            region = bestGem.region;
+            currency = bestGem.currency;
+            estUSD = bestGem.usd;
+            localPriceText = bestGem.localText;
+            regionNote = bestGem.note;
+            isLowestRegion = bestGem.isLowest;
+          }
+        } else if (isGPT) {
+          // Use real lowest supported direct region price for GPT plans
           const liveLow = lowestGptPriceMap[r.key];
           if (liveLow) {
             estUSD = liveLow.usd;
             region = liveLow.country;
             currency = liveLow.currency;
+            localPriceText = liveLow.localText;
+            regionNote = liveLow.bin ? `最优 BIN ${liveLow.bin}` : undefined;
+            isLowestRegion = true;
           } else if (r.key === "plus_half" && lowestGptPriceMap.plus) {
             estUSD = lowestGptPriceMap.plus.usd * 0.5;
             region = lowestGptPriceMap.plus.country;
             currency = lowestGptPriceMap.plus.currency;
+            localPriceText = `半价(${lowestGptPriceMap.plus.localText}×0.5)`;
+            isLowestRegion = true;
           } else if (r.key === "plus_auto" && lowestGptPriceMap.plus) {
             estUSD = lowestGptPriceMap.plus.usd;
             region = lowestGptPriceMap.plus.country;
             currency = lowestGptPriceMap.plus.currency;
+            localPriceText = lowestGptPriceMap.plus.localText;
+            isLowestRegion = true;
           }
+        } else {
+          regionNote = "官方美元恒价";
         }
 
         return {
@@ -959,6 +1082,9 @@ export default function AdminZovoCardPage() {
           label: r.label || r.key,
           currency,
           region,
+          localPriceText,
+          regionNote,
+          isLowestRegion,
           estUSD,
           serviceFeeUSD: (r.service_fee_usd_minor || 0) / 100,
           purchasable: r.purchasable !== false,
@@ -1703,10 +1829,10 @@ export default function AdminZovoCardPage() {
                 <span className="text-muted-foreground">% · 1U=¥</span>
                 <Input
                   type="number"
-                  step="0.05"
+                  step="0.01"
                   value={fxRateCNY}
                   onChange={(e) => setFxRateCNY(e.target.value)}
-                  className="h-6 w-14 px-1.5 font-mono text-xs bg-background"
+                  className="h-6 w-16 px-1.5 font-mono text-xs bg-background"
                 />
               </div>
               <Button variant="outline" size="sm" className="h-8 text-xs" onClick={loadCatalog} disabled={loadingCatalog}>
@@ -1716,9 +1842,17 @@ export default function AdminZovoCardPage() {
             </div>
           </div>
 
-          <div className="text-[11px] text-muted-foreground font-mono px-1">
-            成本公式 = 最低渠道套餐实付 + (开卡费 ${openFeeNum.toFixed(2)} ÷ {maxUsesNum}次 = ${amortizedOpenFeeUSD.toFixed(2)})
-            {rechargeRate > 0 ? ` + 套餐×${(rechargeRate * 100).toFixed(1)}%` : ""} + API操作费，再 × 汇率 {usdToCny.toFixed(2)}
+          <div className="text-[11px] text-muted-foreground font-mono px-1 space-y-0.5">
+            <div>
+              成本公式 = 最低可直充地区套餐实付 + (开卡费 ${openFeeNum.toFixed(2)} ÷ {maxUsesNum}次 = ${amortizedOpenFeeUSD.toFixed(2)})
+              {rechargeRate > 0 ? ` + 套餐×${(rechargeRate * 100).toFixed(1)}%` : ""} + ZovoCard 直充API费（按成功次扣，失败退回），再 × 汇率 {usdToCny.toFixed(3)}
+            </div>
+            {fxMeta && (
+              <div className="text-emerald-600 dark:text-emerald-400">
+                已自动同步实时汇率 1U = ¥{usdToCny.toFixed(3)} · 来源：{fxMeta.source}
+                {fxMeta.updatedAt ? ` (${fxMeta.updatedAt})` : ""}（可在上方输入框按实际买 U 成本微调）
+              </div>
+            )}
           </div>
 
           <DataTableFrame>
@@ -1761,8 +1895,15 @@ export default function AdminZovoCardPage() {
                           </Badge>
                           <span className="font-medium text-foreground">{row.label}</span>
                         </div>
-                        <div className="text-[11px] text-muted-foreground font-mono mt-0.5">
-                          {row.planKey} · {row.region}/{row.currency}
+                        <div className="text-[11px] text-muted-foreground font-mono mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span>{row.planKey}</span>
+                          <span>·</span>
+                          <span className={row.isLowestRegion ? "text-emerald-600 dark:text-emerald-400 font-semibold" : ""}>
+                            {row.isLowestRegion ? "最低区 " : ""}
+                            {row.region}/{row.currency}
+                            {row.localPriceText ? ` (${row.localPriceText})` : ""}
+                          </span>
+                          {row.regionNote && <span className="text-muted-foreground/80">· {row.regionNote}</span>}
                         </div>
                       </TableCell>
                       <TableCell className="px-4 py-2.5 font-mono text-xs tabular-nums">
@@ -1774,7 +1915,7 @@ export default function AdminZovoCardPage() {
                         </div>
                         <div className="text-[11px] text-muted-foreground">
                           套餐 ${bd.planUSD.toFixed(2)} + 卡摊 ${bd.amortizedOpenFeeUSD.toFixed(2)}
-                          {bd.rechargeFeeUSD > 0 ? ` + 充费 $${bd.rechargeFeeUSD.toFixed(2)}` : ""} + 操作 ${bd.opFeeUSD.toFixed(2)}
+                          {bd.rechargeFeeUSD > 0 ? ` + 充费 $${bd.rechargeFeeUSD.toFixed(2)}` : ""} + 直充费 ${bd.opFeeUSD.toFixed(2)}
                         </div>
                       </TableCell>
                       <TableCell className="px-4 py-2.5">

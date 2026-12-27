@@ -135,6 +135,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 				zovoGroup.PUT("/direct/card-rules", zovoH.UpdateCardRules)
 				zovoGroup.POST("/direct/reset-usage", zovoH.ResetCardUsage)
 				zovoGroup.GET("/fx/gpt-pricing", zovoH.GPTPricing)
+				zovoGroup.GET("/fx/rates", zovoH.FXRates)
 				zovoGroup.GET("/fx/card-bins", zovoH.CardBinRates)
 				zovoGroup.GET("/fx/intraday", zovoH.FXIntraday)
 				zovoGroup.GET("/pricing-fx", zovoH.PublicPricingFX)
