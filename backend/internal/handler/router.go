@@ -154,6 +154,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			admin.PUT("/products/:id", adminH.UpsertProduct)
 			admin.PATCH("/products/:id/enabled", adminH.ToggleProductEnabled)
 			admin.DELETE("/products/:id", adminH.DeleteProduct)
+			admin.GET("/routing/preview", adminH.PreviewAutoRoute)
 
 			admin.GET("/cdks", adminH.ListCDKs)
 			admin.POST("/cdks/generate", adminH.GenerateCDKs)

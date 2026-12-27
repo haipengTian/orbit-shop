@@ -238,7 +238,6 @@ export default function StorefrontPage() {
                       serviceCode={p.service_code}
                       planBadge={p.plan_badge}
                       planType={p.plan_type}
-                      paymentRegion={p.payment_region}
                       accentColor={p.accent_color}
                       badgeText={p.badge_text}
                       size="md"

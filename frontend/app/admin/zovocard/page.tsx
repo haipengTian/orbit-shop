@@ -1137,7 +1137,7 @@ export default function AdminZovoCardPage() {
         method: "POST",
         body: JSON.stringify({
           title: cleanTitle,
-          subtitle: `ZovoCard 官方直充通道 · 付款秒发卡密 · 极速激活本人账号`,
+          subtitle: `官方直充通道 · 付款秒发卡密 · 极速激活本人账号`,
           slug: `zovo-${row.product}-${row.planKey}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-"),
           category: meta.category,
           badge_text: "AI 直充",

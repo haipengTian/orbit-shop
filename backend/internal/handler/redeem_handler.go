@@ -35,7 +35,6 @@ type PublicRedemptionOrder struct {
 	ProductTitle          string     `json:"product_title"`
 	ServiceCode           string     `json:"service_code"`
 	PlanType              string     `json:"plan_type"`
-	PaymentRegion         string     `json:"payment_region"`
 	TargetEmail           string     `json:"target_email"`
 	Status                string     `json:"status"`
 	Stage                 string     `json:"stage"`
@@ -82,7 +81,6 @@ func (h *RedeemHandler) toPublicDTO(dto *service.RedeemStatusDTO, includeToken b
 			ProductTitle:          o.ProductTitle,
 			ServiceCode:           o.ServiceCode,
 			PlanType:              o.PlanType,
-			PaymentRegion:         o.PaymentRegion,
 			TargetEmail:           maskEmail(o.TargetEmail),
 			Status:                o.Status,
 			Stage:                 o.Stage,
@@ -122,7 +120,6 @@ func (h *RedeemHandler) GetMeta(c *gin.Context) {
 		PlanBadge         string `json:"plan_badge"`
 		ServiceCode       string `json:"service_code"`
 		PlanType          string `json:"plan_type"`
-		PaymentRegion     string `json:"payment_region"`
 		SeatConfiguration string `json:"seat_configuration"`
 	}
 	plans := make([]redeemPlan, 0, len(products))
@@ -137,7 +134,6 @@ func (h *RedeemHandler) GetMeta(c *gin.Context) {
 			PlanBadge:         badge,
 			ServiceCode:       p.ServiceCode,
 			PlanType:          p.PlanType,
-			PaymentRegion:     p.PaymentRegion,
 			SeatConfiguration: p.SeatConfiguration,
 		})
 	}

@@ -702,6 +702,36 @@ func (h *AdminHandler) ToggleProductEnabled(c *gin.Context) {
 	okJSON(c, gin.H{"enabled": req.Enabled})
 }
 
+func (h *AdminHandler) PreviewAutoRoute(c *gin.Context) {
+	var prod model.Product
+	if pid, _ := strconv.Atoi(c.Query("product_id")); pid > 0 {
+		if err := h.db.First(&prod, pid).Error; err != nil {
+			errJSON(c, http.StatusNotFound, "商品不存在")
+			return
+		}
+	} else {
+		prod = model.Product{
+			UpstreamProvider:    "auto",
+			ServiceCode:         c.DefaultQuery("service_code", "chatgpt"),
+			PlanType:            c.DefaultQuery("plan_type", "gpt-plus"),
+			PaymentRegion:       c.DefaultQuery("payment_region", "PH"),
+			CardMode:            c.DefaultQuery("card_mode", "pool_or_create"),
+			OrbitProductCode:    c.Query("orbit_product_code"),
+			ZovoProductCode:     c.Query("zovo_product_code"),
+			InitialCardAmount:   c.DefaultQuery("initial_card_amount", "20.00"),
+			RequiredCardBalance: c.Query("required_card_balance"),
+			CardMaxUsage:        3,
+			AutoRechargeCard:    true,
+			MinRechargeAmount:   "10.00",
+		}
+		if mu, _ := strconv.Atoi(c.Query("card_max_usage")); mu >= 1 {
+			prod.CardMaxUsage = mu
+		}
+	}
+	decision := h.redeem.EvaluateAutoRoute(c.Request.Context(), &prod)
+	okJSON(c, decision)
+}
+
 // --- CDK Management ---
 
 func (h *AdminHandler) ListCDKs(c *gin.Context) {

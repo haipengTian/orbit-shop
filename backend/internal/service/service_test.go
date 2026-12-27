@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -519,14 +520,16 @@ func TestSecurityHardeningAndCheckCDK(t *testing.T) {
 	redeemSvc := NewRedeemService(db, cfg, orbitClient, zovoClient)
 	ctx := context.Background()
 
-	// 1. PublicProductDTO strips internal cost & upstream routing fields
+	// 1. PublicProductDTO strips internal cost, payment_region, & upstream vendor names
 	p := model.Product{
 		Slug:             "secret-cost-test",
-		Title:            "公开测试商品",
+		Title:            "Google Gemini Google AI Plus 自助直充",
+		Subtitle:         "ZovoCard 官方直充通道 · 付款秒发卡密",
 		PriceCNY:         "120.00",
 		CostCNY:          "88.50",
 		UpstreamProvider: "zovocard",
 		OrbitProductCode: "P5378OX",
+		PaymentRegion:    "TR",
 		CardMaxUsage:     3,
 		ProxyPlanKey:     "secret_plan_key",
 		Enabled:          true,
@@ -542,7 +545,7 @@ func TestSecurityHardeningAndCheckCDK(t *testing.T) {
 	}
 	rawJSON, _ := json.Marshal(pubList)
 	jsonStr := string(rawJSON)
-	for _, forbidden := range []string{"cost_cny", "88.50", "upstream_provider", "orbit_product_code", "P5378OX", "card_max_usage", "proxy_plan_key", "secret_plan_key"} {
+	for _, forbidden := range []string{"cost_cny", "88.50", "upstream_provider", "orbit_product_code", "P5378OX", "card_max_usage", "proxy_plan_key", "secret_plan_key", "payment_region", "ZovoCard", "Orbitcard"} {
 		if strings.Contains(jsonStr, forbidden) {
 			t.Fatalf("public product JSON leaked internal field %q: %s", forbidden, jsonStr)
 		}
@@ -601,4 +604,115 @@ func TestSecurityHardeningAndCheckCDK(t *testing.T) {
 	if crypto.VerifyRedeemAccessToken(cfg.MasterKey, "SUB-2026-OTHER", tok) {
 		t.Fatalf("expected cross-order redeem token to be rejected")
 	}
+}
+
+func TestAutoUpstreamRoutingBalanceAndLowestPrice(t *testing.T) {
+	orbitWallet := "50.00"
+	orbitPlusPrice := "17.00"
+	zovoWallet := 50.00
+	zovoPlusPrice := 15.35
+
+	mockOrbit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/open/v1/getAccountBalance":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"available_balance":"` + orbitWallet + `","frozen_balance":"0.00","total_balance":"` + orbitWallet + `"}}`))
+		case "/api/open/v1/getProductCode":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"list":[{"product_code":"OC446619","bin":"446619","network":"VISA","min_initial_amount":"20.00","min_retained_balance":"0.00","open_card_fee":"2.00","open_card_inventory_mode":"unlimited","gpt_plan_prices":[{"id":"gpt-plus","name":"Plus","price":"` + orbitPlusPrice + `","currency":"USD"}]}]}}`))
+		case "/api/open/v1/getSubscriptionPlans":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"enabled":true,"plans":[{"type":"gpt-plus","name":"Plus","service_fee":"0.15","fee_configured":true}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockOrbit.Close()
+
+	mockZovo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/balance":
+			_, _ = w.Write([]byte(jsonSprintf(`{"code":0,"msg":"ok","data":{"balance":%.2f,"spendable_balance":%.2f,"currency":"USD"}}`, zovoWallet, zovoWallet)))
+		case "/products":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":[{"product_code":"XL537872","network":"MASTERCARD","open_fee":1.5,"recharge_fee":0,"min_amount":10,"google_chatgpt_blocked":false}]}`))
+		case "/gpt-direct/plans":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"registry":[{"key":"plus","product":"gpt","service_fee_usd_minor":15,"purchasable":true}],"payment_regions":[{"country":"PH","currency":"PHP"}]}}`))
+		case "/pricing/gpt":
+			_, _ = w.Write([]byte(jsonSprintf(`{"code":0,"msg":"ok","data":{"prices":[{"country_code":"PH","currency":"PHP","plan":"plus","usd_amount":%.2f,"card_price":{"bin":"446619","usd_amount":%.2f}}]}}`, zovoPlusPrice, zovoPlusPrice)))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockZovo.Close()
+
+	cfg := &config.Config{
+		AppEnv:            "development",
+		DBDriver:          "sqlite",
+		DBDSN:             ":memory:",
+		MasterKey:         "unit-test-strong-master-key-abcdef123456",
+		AdminInitUsername: "admin",
+		AdminInitPassword: "Admin@123456",
+	}
+	db, err := model.InitDB(cfg)
+	if err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	orbitClient, _ := orbitcard.NewClient(orbitcard.Config{
+		BaseURL: mockOrbit.URL, APIKey: "oc_live_test", APISecret: "oc_secret_test",
+	})
+	zovoClient := zovocard.NewClient(zovocard.StoredConfig{
+		Enabled: true, ActiveEnv: "production", ProdAPIKey: "sk_prod_test",
+	})
+	zovoClient.SetOverrideBaseURL(mockZovo.URL)
+	redeemSvc := NewRedeemService(db, cfg, orbitClient, zovoClient)
+	ctx := context.Background()
+
+	prod := &model.Product{
+		UpstreamProvider:  "auto",
+		ServiceCode:       "chatgpt",
+		PlanType:          "gpt-plus",
+		PaymentRegion:     "PH",
+		CardMode:          "pool_or_create",
+		InitialCardAmount: "20.00",
+		CardMaxUsage:      3,
+		AutoRechargeCard:  true,
+		MinRechargeAmount: "10.00",
+	}
+
+	// Case 1: Both eligible, Zovo cheaper ($15.35 + $0.50 + $0.15 = $16.00) vs Orbit ($17.00 + $0.67 + $0.15 = $17.82) -> ZovoCard
+	d1 := redeemSvc.EvaluateAutoRoute(ctx, prod)
+	if d1.SelectedProvider != "zovocard" || len(d1.Order) != 2 {
+		t.Fatalf("case 1 expected zovocard cheaper winner, got %+v", d1)
+	}
+
+	// Case 2: Both eligible, Orbit cheaper ($15.00) vs Zovo ($19.00) -> Orbitcard
+	orbitPlusPrice = "15.00"
+	zovoPlusPrice = 19.00
+	zovoClient.UpdateConfig(zovoClient.Config()) // flush FX cache
+	d2 := redeemSvc.EvaluateAutoRoute(ctx, prod)
+	if d2.SelectedProvider != "orbitcard" || len(d2.Order) != 2 {
+		t.Fatalf("case 2 expected orbitcard cheaper winner, got %+v", d2)
+	}
+
+	// Case 3: Zovo cheaper ($15.35), BUT Zovo wallet only $5.35 (cannot afford!), Orbit has $50 -> Orbitcard!
+	orbitPlusPrice = "17.50"
+	zovoPlusPrice = 15.35
+	zovoWallet = 5.35
+	zovoClient.UpdateConfig(zovoClient.Config())
+	d3 := redeemSvc.EvaluateAutoRoute(ctx, prod)
+	if d3.SelectedProvider != "orbitcard" || d3.Zovo.CanFulfill || !d3.Orbit.CanFulfill {
+		t.Fatalf("case 3 expected orbitcard fallback when zovo balance low, got %+v", d3)
+	}
+
+	// Case 4: Orbit balance $1.00 (cannot afford!), Zovo has $50 -> ZovoCard!
+	orbitWallet = "1.00"
+	zovoWallet = 50.00
+	zovoClient.UpdateConfig(zovoClient.Config())
+	d4 := redeemSvc.EvaluateAutoRoute(ctx, prod)
+	if d4.SelectedProvider != "zovocard" || d4.Orbit.CanFulfill || !d4.Zovo.CanFulfill {
+		t.Fatalf("case 4 expected zovocard when orbit balance low, got %+v", d4)
+	}
+}
+
+func jsonSprintf(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
 }

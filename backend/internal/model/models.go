@@ -37,7 +37,7 @@ type Product struct {
 	BadgeText         string    `gorm:"size:64" json:"badge_text"`
 	AccentColor       string    `gorm:"size:32;default:emerald" json:"accent_color"` // emerald | blue | violet | amber
 	PlanBadge           string    `gorm:"size:32" json:"plan_badge"`                                  // Plus | 10x | 20x | 50x
-	UpstreamProvider    string    `gorm:"size:32;default:orbitcard;not null;index" json:"upstream_provider"` // orbitcard | zovocard
+	UpstreamProvider    string    `gorm:"size:32;default:orbitcard;not null;index" json:"upstream_provider"` // orbitcard | zovocard | auto
 	FulfillmentType     string    `gorm:"size:32;default:subscription;not null" json:"fulfillment_type"`     // subscription | proxy_ip
 	ServiceCode         string    `gorm:"size:32;default:chatgpt;not null" json:"service_code"`
 	PlanType            string    `gorm:"size:64;not null" json:"plan_type"`
@@ -53,6 +53,7 @@ type Product struct {
 	OriginalPriceCNY    string    `gorm:"type:decimal(12,2)" json:"original_price_cny"`
 	CardMode            string    `gorm:"size:32;default:pool_or_create;not null" json:"card_mode"` // pool_only | pool_or_create | create_only
 	OrbitProductCode    string    `gorm:"size:64" json:"orbit_product_code"`
+	ZovoProductCode     string    `gorm:"size:64" json:"zovo_product_code"`
 	InitialCardAmount   string    `gorm:"size:32" json:"initial_card_amount"`
 	RequiredCardBalance string    `gorm:"size:32" json:"required_card_balance"`
 	SingleUseCard       bool      `gorm:"default:false;not null" json:"single_use_card"`

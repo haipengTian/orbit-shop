@@ -239,8 +239,9 @@ export function ProductCardArt({
   const shortCode = (planBadge || planType || "PLUS")
     .replace(/^gpt-?/i, "")
     .replace(/^pro-?/i, "")
+    .replace(/\s+/g, "")
     .toUpperCase()
-    .slice(0, 8);
+    .slice(0, 6);
   const displayTier = `${brandInfo.name} ${planBadge || planType || "Plus"}`;
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -347,7 +348,7 @@ export function ProductCardArt({
             )}
           >
             <span className={cn("size-1.5 rounded-full", finish.dotColor)} />
-            {isProxy ? "ISP · IP" : paymentRegion ? `${paymentRegion} · CDK` : "DIRECT · CDK"}
+            {isProxy ? "ISP · IP" : "DIRECT · CDK"}
           </span>
         </div>
 
@@ -355,7 +356,7 @@ export function ProductCardArt({
         <div className="relative z-10 flex items-center justify-between gap-2 my-auto">
           <div
             className={cn(
-              "font-mono tracking-[0.22em] uppercase",
+              "font-mono tracking-[0.2em] uppercase whitespace-nowrap truncate",
               size === "lg" ? "text-xs" : "text-[10px]",
               finish.numberColor
             )}

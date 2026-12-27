@@ -31,8 +31,6 @@ interface RedeemPlan {
   upstream_provider?: string;
   service_code: string;
   plan_type: string;
-  payment_region: string;
-  payment_currency?: string;
   seat_configuration: string;
 }
 
@@ -1009,9 +1007,9 @@ function RedeemConsoleInner() {
                     <div className="text-zinc-100 font-mono mt-0.5 truncate">{activeOrder.target_email || "待回填"}</div>
                   </div>
                   <div className="rounded-lg bg-white/[0.04] p-2.5">
-                    <div className="text-zinc-400">套餐 / 地区</div>
+                    <div className="text-zinc-400">订阅档位</div>
                     <div className="text-zinc-100 font-mono mt-0.5">
-                      {activeOrder.plan_type} ({activeOrder.payment_region || "默认"})
+                      {activeOrder.product_title || activeOrder.plan_type}
                     </div>
                   </div>
                   <div className="rounded-lg bg-white/[0.04] p-2.5">

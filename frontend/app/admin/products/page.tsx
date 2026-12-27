@@ -78,6 +78,30 @@ function normalizeOrbitToPricingKey(planType?: string): string {
   return s;
 }
 
+interface RouteCandidatePreview {
+  provider: string;
+  configured: boolean;
+  can_fulfill: boolean;
+  reason: string;
+  wallet_usd: number;
+  pool_ready_cards: number;
+  plan_key: string;
+  region: string;
+  currency: string;
+  card_product_code?: string;
+  plan_price_usd: number;
+  open_fee_usd: number;
+  service_fee_usd: number;
+  total_cost_usd: number;
+}
+
+interface AutoRoutePreview {
+  selected_provider: string;
+  reason: string;
+  orbit: RouteCandidatePreview;
+  zovo: RouteCandidatePreview;
+}
+
 const emptyProduct: Partial<Product> = {
   title: "",
   subtitle: "",
@@ -132,6 +156,8 @@ export default function AdminProductsPage() {
   const [calculatingAll, setCalculatingAll] = useState(false);
   const [regions, setRegions] = useState<{ code: string; default: boolean }[]>([]);
   const [editing, setEditing] = useState<Partial<Product> | null>(null);
+  const [routePreview, setRoutePreview] = useState<AutoRoutePreview | null>(null);
+  const [testingRoute, setTestingRoute] = useState(false);
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
@@ -277,13 +303,41 @@ export default function AdminProductsPage() {
     };
   }
 
+  async function previewAutoRoute(target: Partial<Product>) {
+    setTestingRoute(true);
+    try {
+      const qs = new URLSearchParams();
+      if (target.id) {
+        qs.set("product_id", String(target.id));
+      } else {
+        qs.set("service_code", target.service_code || "chatgpt");
+        qs.set("plan_type", target.plan_type || "gpt-plus");
+        qs.set("payment_region", target.payment_region || "PH");
+        qs.set("card_mode", target.card_mode || "pool_or_create");
+        qs.set("card_max_usage", String(target.card_max_usage || 3));
+        if (target.orbit_product_code) qs.set("orbit_product_code", target.orbit_product_code);
+        if (target.zovo_product_code) qs.set("zovo_product_code", target.zovo_product_code);
+        if (target.initial_card_amount) qs.set("initial_card_amount", target.initial_card_amount);
+        if (target.required_card_balance) qs.set("required_card_balance", target.required_card_balance);
+      }
+      const res = await apiRequest<AutoRoutePreview>(`/api/v1/admin/routing/preview?${qs.toString()}`);
+      setRoutePreview(res);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "模拟路由比价失败");
+    } finally {
+      setTestingRoute(false);
+    }
+  }
+
   async function batchRecalculateOrbitCosts() {
     setCalculatingAll(true);
     try {
       const ctx = await loadCostContext(false);
       const effectiveRate = Math.max(1, Number(usdCnyRate) || ctx.liveRate || 7.2);
       const targets = products.filter(
-        (p) => (p.upstream_provider || "orbitcard") === "orbitcard" && p.fulfillment_type !== "proxy_ip"
+        (p) =>
+          ((p.upstream_provider || "orbitcard") === "orbitcard" || p.upstream_provider === "auto") &&
+          p.fulfillment_type !== "proxy_ip"
       );
       if (targets.length === 0) {
         toast.info("当前没有 Orbitcard 商品需要核算");
@@ -534,10 +588,24 @@ export default function AdminProductsPage() {
                 <TableCell className="px-4 py-3 text-xs">
                   <div className="flex items-center gap-1.5">
                     <Badge
-                      variant={p.upstream_provider === "zovocard" ? "default" : "outline"}
-                      className="text-[10px] px-1.5 py-0 font-mono"
+                      variant={
+                        p.upstream_provider === "auto"
+                          ? "default"
+                          : p.upstream_provider === "zovocard"
+                            ? "secondary"
+                            : "outline"
+                      }
+                      className={`text-[10px] px-1.5 py-0 font-mono ${
+                        p.upstream_provider === "auto"
+                          ? "bg-emerald-600 hover:bg-emerald-600 text-white"
+                          : ""
+                      }`}
                     >
-                      {p.upstream_provider === "zovocard" ? "Zovo" : "Orbit"}
+                      {p.upstream_provider === "auto"
+                        ? "智能双通道"
+                        : p.upstream_provider === "zovocard"
+                          ? "Zovo"
+                          : "Orbit"}
                     </Badge>
                     <span className="font-mono">
                       {p.fulfillment_type === "proxy_ip"
@@ -548,7 +616,9 @@ export default function AdminProductsPage() {
                   <div className="text-[11px] text-muted-foreground mt-0.5">
                     {p.fulfillment_type === "proxy_ip"
                       ? `周期 ${p.proxy_days || 30} 天 · 自动交付 IP`
-                      : `地区：${p.payment_region || "默认"}${p.payment_currency ? ` (${p.payment_currency})` : ""}`}
+                      : p.upstream_provider === "auto"
+                        ? `Orbit + Zovo 实时比价与容灾择优`
+                        : `地区：${p.payment_region || "默认"}${p.payment_currency ? ` (${p.payment_currency})` : ""}`}
                   </div>
                 </TableCell>
                 <TableCell className="px-4 py-3 text-xs">
@@ -612,7 +682,15 @@ export default function AdminProductsPage() {
         </TableBody>
       </DataTableFrame>
 
-      <Dialog open={Boolean(editing)} onOpenChange={(o) => !o && setEditing(null)}>
+      <Dialog
+        open={Boolean(editing)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setEditing(null);
+            setRoutePreview(null);
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing?.id ? "编辑商品" : "新建商品"}</DialogTitle>
@@ -714,21 +792,31 @@ export default function AdminProductsPage() {
                 <Label className="text-xs">上游通道 (upstream_provider)</Label>
                 <Select
                   value={editing.upstream_provider || "orbitcard"}
-                  onValueChange={(v) =>
+                  onValueChange={(v) => {
+                    setRoutePreview(null);
                     setEditing({
                       ...editing,
                       upstream_provider: v,
-                      service_code: v === "zovocard" && editing.service_code === "chatgpt" ? "gpt" : editing.service_code,
-                      plan_type: v === "zovocard" && editing.plan_type === "gpt-plus" ? "plus" : editing.plan_type,
-                    })
-                  }
+                      service_code:
+                        v === "zovocard" && editing.service_code === "chatgpt"
+                          ? "gpt"
+                          : v === "auto"
+                            ? "chatgpt"
+                            : editing.service_code,
+                      plan_type:
+                        v === "zovocard" && editing.plan_type === "gpt-plus"
+                          ? "plus"
+                          : editing.plan_type,
+                    });
+                  }}
                 >
                   <SelectTrigger className="w-full h-9 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="orbitcard">Orbitcard（原有通道）</SelectItem>
-                    <SelectItem value="zovocard">ZovoCard（多产品 / 家宽通道）</SelectItem>
+                    <SelectItem value="auto">智能双通道择优（Orbit + Zovo 自动比价与容灾）</SelectItem>
+                    <SelectItem value="orbitcard">仅 Orbitcard 通道</SelectItem>
+                    <SelectItem value="zovocard">仅 ZovoCard 通道（多产品 / 家宽）</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -945,6 +1033,85 @@ export default function AdminProductsPage() {
                   />
                 )}
               </div>
+              {editing.upstream_provider === "auto" && (
+                <div className="sm:col-span-2 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.04] p-3.5 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                        智能双通道择优（仅适用于 GPT 套餐）
+                      </div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        用户兑换时自动检查 Orbitcard 与 ZovoCard 余额与卡池：仅一家满足则走该通道；两家都满足则实时比价选总成本更低的通道，且开卡前失败自动切换备选通道。
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                      disabled={testingRoute}
+                      onClick={() => previewAutoRoute(editing)}
+                    >
+                      <RefreshCw className={`size-3 mr-1 ${testingRoute ? "animate-spin" : ""}`} />
+                      {testingRoute ? "比价测算中..." : "实时模拟比价路由"}
+                    </Button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">ZovoCard 自动开卡产品码（可选，留空自动选最低开卡费 GPT 卡段）</Label>
+                    <Input
+                      value={editing.zovo_product_code || ""}
+                      onChange={(e) => setEditing({ ...editing, zovo_product_code: e.target.value })}
+                      placeholder="如 XL537872（留空自动选择最便宜可刷 GPT 卡段）"
+                    />
+                  </div>
+
+                  {routePreview && (
+                    <div className="rounded-lg border bg-background p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          当前胜出通道：
+                          <span className="text-emerald-600 dark:text-emerald-400 ml-1">
+                            {routePreview.selected_provider === "zovocard"
+                              ? "ZovoCard"
+                              : routePreview.selected_provider === "orbitcard"
+                                ? "Orbitcard"
+                                : "均不可用"}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">{routePreview.reason}</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
+                        {[
+                          { label: "Orbitcard", data: routePreview.orbit },
+                          { label: "ZovoCard", data: routePreview.zovo },
+                        ].map(({ label, data }) => (
+                          <div
+                            key={label}
+                            className={`rounded-md border p-2 ${
+                              routePreview.selected_provider === data.provider
+                                ? "border-emerald-500/60 bg-emerald-500/[0.05]"
+                                : "border-border/70 bg-muted/20"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between font-semibold">
+                              <span>{label}</span>
+                              <span className={data.can_fulfill ? "text-emerald-600 dark:text-emerald-400" : "text-rose-500"}>
+                                {data.can_fulfill ? `可充 · $${data.total_cost_usd.toFixed(2)}` : "不可用"}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-muted-foreground mt-1">
+                              余额 ${data.wallet_usd.toFixed(2)} · 地区 {data.region || "-"} · 卡段 {data.card_product_code || "自动"}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground mt-0.5">{data.reason}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <Label className="text-xs">自动开卡首充金额 (USD)</Label>
                 <Input

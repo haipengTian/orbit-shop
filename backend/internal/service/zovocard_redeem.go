@@ -138,6 +138,10 @@ func extractZovoCredential(zovoProduct string, raw json.RawMessage) (string, str
 }
 
 func (s *RedeemService) submitZovoRedemption(ctx context.Context, product *model.Product, order *model.RedemptionOrder, rawSession json.RawMessage) (*RedeemStatusDTO, error) {
+	return s.submitZovoRedemptionWithFailover(ctx, product, nil, order, rawSession)
+}
+
+func (s *RedeemService) submitZovoRedemptionWithFailover(ctx context.Context, product *model.Product, fallbackOrbit *model.Product, order *model.RedemptionOrder, rawSession json.RawMessage) (*RedeemStatusDTO, error) {
 	if s.zovo == nil || !s.zovo.IsConfigured() {
 		s.rejectAndReleaseCDK(ctx, order, 0, "ZOVO_NOT_CONFIGURED", "ZovoCard 通道尚未启用或未配置密钥，请联系管理员")
 		return nil, errors.New("ZovoCard 通道尚未启用或未配置密钥，请联系管理员")
@@ -202,6 +206,19 @@ func (s *RedeemService) submitZovoRedemption(ctx context.Context, product *model
 	// Step B: Allocate a ZovoCard card (sticky renewal / pool / auto-recharge / auto-open)
 	cardID, rechargedAmt, cardErr := s.allocateZovoCard(ctx, product, order.ClientOrderNo, order.TargetEmail)
 	if cardErr != nil {
+		if fallbackOrbit != nil && fallbackOrbit.UpstreamProvider == "orbitcard" {
+			order.UpstreamProvider = "orbitcard"
+			order.ServiceCode = fallbackOrbit.ServiceCode
+			order.PlanType = fallbackOrbit.PlanType
+			order.PaymentRegion = fallbackOrbit.PaymentRegion
+			_ = s.db.WithContext(ctx).Model(order).Updates(map[string]any{
+				"upstream_provider": order.UpstreamProvider,
+				"service_code":      order.ServiceCode,
+				"plan_type":         order.PlanType,
+				"payment_region":    order.PaymentRegion,
+			}).Error
+			return s.submitOrbitAfterAllocation(ctx, fallbackOrbit, order, rawSession)
+		}
 		s.rejectAndReleaseCDK(ctx, order, 0, "CARD_ALLOCATION_FAILED", cardErr.Error())
 		return nil, cardErr
 	}

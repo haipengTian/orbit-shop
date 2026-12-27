@@ -50,7 +50,6 @@ type PublicProductDTO struct {
 	FulfillmentType  string `json:"fulfillment_type"`
 	ServiceCode      string `json:"service_code"`
 	PlanType         string `json:"plan_type"`
-	PaymentRegion    string `json:"payment_region"`
 	PriceCNY         string `json:"price_cny"`
 	OriginalPriceCNY string `json:"original_price_cny"`
 	StockMode        string `json:"stock_mode"`
@@ -92,6 +91,22 @@ func (s *ShopService) GetPublicProductBySlug(ctx context.Context, slug string) (
 	return &list[0], nil
 }
 
+func sanitizePublicCopy(s string) string {
+	if s == "" {
+		return ""
+	}
+	replacer := strings.NewReplacer(
+		"ZovoCard 官方直充通道", "官方直充通道",
+		"Orbitcard 官方直充通道", "官方直充通道",
+		"ZovoCard ", "",
+		"Orbitcard ", "",
+		"ZovoCard", "平台",
+		"Orbitcard", "平台",
+		"Google Gemini Google AI ", "Google AI ",
+	)
+	return strings.TrimSpace(replacer.Replace(s))
+}
+
 func (s *ShopService) attachStock(ctx context.Context, products []model.Product) ([]PublicProductDTO, error) {
 	ids := make([]uint, 0, len(products))
 	for _, p := range products {
@@ -125,8 +140,8 @@ func (s *ShopService) attachStock(ctx context.Context, products []model.Product)
 		out = append(out, PublicProductDTO{
 			ID:               p.ID,
 			Slug:             p.Slug,
-			Title:            p.Title,
-			Subtitle:         p.Subtitle,
+			Title:            sanitizePublicCopy(p.Title),
+			Subtitle:         sanitizePublicCopy(p.Subtitle),
 			Category:         p.Category,
 			BadgeText:        p.BadgeText,
 			AccentColor:      p.AccentColor,
@@ -134,14 +149,13 @@ func (s *ShopService) attachStock(ctx context.Context, products []model.Product)
 			FulfillmentType:  p.FulfillmentType,
 			ServiceCode:      p.ServiceCode,
 			PlanType:         p.PlanType,
-			PaymentRegion:    p.PaymentRegion,
 			PriceCNY:         p.PriceCNY,
 			OriginalPriceCNY: p.OriginalPriceCNY,
 			StockMode:        p.StockMode,
 			SoldCount:        p.SoldCount,
-			DetailMarkdown:   p.DetailMarkdown,
-			NoticeMarkdown:   p.NoticeMarkdown,
-			SupportMarkdown:  p.SupportMarkdown,
+			DetailMarkdown:   sanitizePublicCopy(p.DetailMarkdown),
+			NoticeMarkdown:   sanitizePublicCopy(p.NoticeMarkdown),
+			SupportMarkdown:  sanitizePublicCopy(p.SupportMarkdown),
 			ShowInRedeem:     p.ShowInRedeem,
 			Enabled:          p.Enabled,
 			SortOrder:        p.SortOrder,

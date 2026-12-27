@@ -58,7 +58,7 @@ export interface Product {
   badge_text: string;
   accent_color: string;
   plan_badge: string;
-  upstream_provider?: string; // orbitcard | zovocard
+  upstream_provider?: string; // orbitcard | zovocard | auto
   fulfillment_type?: string;  // subscription | proxy_ip
   service_code: string;
   plan_type: string;
@@ -74,6 +74,7 @@ export interface Product {
   original_price_cny: string;
   card_mode: string;
   orbit_product_code: string;
+  zovo_product_code?: string;
   initial_card_amount: string;
   required_card_balance: string;
   single_use_card: boolean;

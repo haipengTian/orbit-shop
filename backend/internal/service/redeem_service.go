@@ -120,11 +120,18 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		if provider == "" {
 			provider = "orbitcard"
 		}
-		if provider == "zovocard" {
+		switch provider {
+		case "auto":
+			orbitOK := s.orbit != nil && s.orbit.IsConfigured()
+			zovoOK := s.zovo != nil && s.zovo.IsConfigured()
+			if !orbitOK && !zovoOK {
+				return errors.New("Orbitcard 与 ZovoCard 通道均未配置，请联系管理员")
+			}
+		case "zovocard":
 			if s.zovo == nil || !s.zovo.IsConfigured() {
 				return errors.New("ZovoCard 通道尚未启用或未配置密钥，请联系管理员")
 			}
-		} else {
+		default:
 			if !s.orbit.IsConfigured() {
 				return errors.New("上游 Orbitcard API 尚未配置，请联系管理员在服务端配置密钥")
 			}
@@ -187,19 +194,77 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		return nil, ctx.Err()
 	}
 
-	// Route ZovoCard orders cleanly to ZovoCard direct pipeline
+	// Smart dual-upstream routing when product.UpstreamProvider == "auto":
+	// evaluates live balance/card-pool eligibility on both Orbitcard and ZovoCard and selects the lowest-cost eligible channel.
+	var fallbackProduct *model.Product
+	if order.UpstreamProvider == "auto" {
+		decision := s.EvaluateAutoRoute(ctx, &product)
+		if decision.SelectedProvider == "" || len(decision.Order) == 0 {
+			s.rejectAndReleaseCDK(ctx, &order, 0, "NO_ELIGIBLE_UPSTREAM", decision.Reason)
+			return nil, errors.New(decision.Reason)
+		}
+		candMap := map[string]UpstreamCandidate{
+			"orbitcard": decision.Orbit,
+			"zovocard":  decision.Zovo,
+		}
+		primary := candMap[decision.Order[0]]
+		product = buildRoutedProduct(product, primary)
+		order.UpstreamProvider = product.UpstreamProvider
+		order.ServiceCode = product.ServiceCode
+		order.PlanType = product.PlanType
+		order.PaymentRegion = product.PaymentRegion
+		_ = s.db.WithContext(ctx).Model(&order).Updates(map[string]any{
+			"upstream_provider": order.UpstreamProvider,
+			"service_code":      order.ServiceCode,
+			"plan_type":         order.PlanType,
+			"payment_region":    order.PaymentRegion,
+		}).Error
+		if len(decision.Order) > 1 {
+			sec := buildRoutedProduct(product, candMap[decision.Order[1]])
+			fallbackProduct = &sec
+		}
+	}
+
+	// Route ZovoCard orders cleanly to ZovoCard direct pipeline (with safe pre-charge failover if auto-routed)
 	if order.UpstreamProvider == "zovocard" {
-		return s.submitZovoRedemption(ctx, &product, &order, in.SessionJSON)
+		return s.submitZovoRedemptionWithFailover(ctx, &product, fallbackProduct, &order, in.SessionJSON)
 	}
 
 	// Step 3: Allocate card_id (sticky renewal / pool / auto-recharge / createCard)
 	cardID, openOrderNo, rechargedAmt, cardErr := s.allocateCard(ctx, &product, order.ClientOrderNo, order.TargetEmail)
 	if cardErr != nil {
+		// Safe pre-charge failover to ZovoCard if auto-routed and secondary is eligible
+		if fallbackProduct != nil && fallbackProduct.UpstreamProvider == "zovocard" {
+			order.UpstreamProvider = "zovocard"
+			order.ServiceCode = fallbackProduct.ServiceCode
+			order.PlanType = fallbackProduct.PlanType
+			order.PaymentRegion = fallbackProduct.PaymentRegion
+			_ = s.db.WithContext(ctx).Model(&order).Updates(map[string]any{
+				"upstream_provider": order.UpstreamProvider,
+				"service_code":      order.ServiceCode,
+				"plan_type":         order.PlanType,
+				"payment_region":    order.PaymentRegion,
+			}).Error
+			return s.submitZovoRedemptionWithFailover(ctx, fallbackProduct, nil, &order, in.SessionJSON)
+		}
 		s.rejectAndReleaseCDK(ctx, &order, 0, "CARD_ALLOCATION_FAILED", cardErr.Error())
 		return nil, cardErr
 	}
 
-	_ = s.db.WithContext(ctx).Model(&order).Updates(map[string]any{
+	return s.submitOrbitWithAllocatedCard(ctx, &product, &order, cardID, openOrderNo, rechargedAmt, in.SessionJSON)
+}
+
+func (s *RedeemService) submitOrbitAfterAllocation(ctx context.Context, product *model.Product, order *model.RedemptionOrder, rawSession json.RawMessage) (*RedeemStatusDTO, error) {
+	cardID, openOrderNo, rechargedAmt, cardErr := s.allocateCard(ctx, product, order.ClientOrderNo, order.TargetEmail)
+	if cardErr != nil {
+		s.rejectAndReleaseCDK(ctx, order, 0, "CARD_ALLOCATION_FAILED", cardErr.Error())
+		return nil, cardErr
+	}
+	return s.submitOrbitWithAllocatedCard(ctx, product, order, cardID, openOrderNo, rechargedAmt, rawSession)
+}
+
+func (s *RedeemService) submitOrbitWithAllocatedCard(ctx context.Context, product *model.Product, order *model.RedemptionOrder, cardID int64, openOrderNo, rechargedAmt string, rawSession json.RawMessage) (*RedeemStatusDTO, error) {
+	_ = s.db.WithContext(ctx).Model(order).Updates(map[string]any{
 		"orbit_card_id":         cardID,
 		"card_open_order_no":    openOrderNo,
 		"card_recharged_amount": rechargedAmt,
@@ -216,7 +281,7 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		PaymentRegion:     product.PaymentRegion,
 		SeatConfiguration: product.SeatConfiguration,
 		CardID:            cardID,
-		SessionJSON:       in.SessionJSON,
+		SessionJSON:       rawSession,
 		Authorized:        true,
 		MaxServiceFee:     product.MaxServiceFee,
 	}
@@ -226,7 +291,7 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 
 	rawBody, err := json.Marshal(subReq)
 	if err != nil {
-		s.rejectAndReleaseCDK(ctx, &order, cardID, "MARSHAL_ERROR", "构造订阅请求失败")
+		s.rejectAndReleaseCDK(ctx, order, cardID, "MARSHAL_ERROR", "构造订阅请求失败")
 		return nil, errors.New("构造订阅请求失败")
 	}
 
@@ -251,19 +316,19 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		if summary.Stage == "awaiting_captcha" {
 			updates["status"] = "awaiting_captcha"
 		}
-		_ = s.db.WithContext(ctx).Model(&order).Updates(updates).Error
-		_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+		_ = s.db.WithContext(ctx).Model(order).Updates(updates).Error
+		_ = s.db.WithContext(ctx).First(order, order.ID).Error
 
 		// Handle rare immediate terminal response
 		if summary.SubscriptionSucceeded != nil {
 			if *summary.SubscriptionSucceeded {
-				s.finalizeSucceeded(ctx, &order)
+				s.finalizeSucceeded(ctx, order)
 			} else {
-				s.finalizeFailed(ctx, &order, summary.ErrorCode, "上游确认订阅失败", true)
+				s.finalizeFailed(ctx, order, summary.ErrorCode, "上游确认订阅失败", true)
 			}
-			_ = s.db.WithContext(ctx).First(&order, order.ID).Error
+			_ = s.db.WithContext(ctx).First(order, order.ID).Error
 		}
-		return &RedeemStatusDTO{Order: &order, RetryIn: 3}, nil
+		return &RedeemStatusDTO{Order: order, RetryIn: 3}, nil
 	}
 
 	// Evaluate error per Orbitcard Subscription API V1 safety rules
@@ -306,9 +371,9 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 	}
 
 	if isRejected {
-		s.rejectAndReleaseCDK(ctx, &order, cardID, errCode, mapFriendlyErrorMessage(errCode, errMsg))
-		_ = s.db.WithContext(ctx).First(&order, order.ID).Error
-		return &RedeemStatusDTO{Order: &order}, nil
+		s.rejectAndReleaseCDK(ctx, order, cardID, errCode, mapFriendlyErrorMessage(errCode, errMsg))
+		_ = s.db.WithContext(ctx).First(order, order.ID).Error
+		return &RedeemStatusDTO{Order: order}, nil
 	}
 
 	// Unknown outcome / timeout / 59018: NEVER release CDK or create a second order!
@@ -324,9 +389,9 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 	if summary != nil && summary.TaskNo != "" {
 		updates["orbit_task_no"] = summary.TaskNo
 	}
-	_ = s.db.WithContext(ctx).Model(&order).Updates(updates).Error
-	_ = s.db.WithContext(ctx).First(&order, order.ID).Error
-	return &RedeemStatusDTO{Order: &order, RetryIn: 5}, nil
+	_ = s.db.WithContext(ctx).Model(order).Updates(updates).Error
+	_ = s.db.WithContext(ctx).First(order, order.ID).Error
+	return &RedeemStatusDTO{Order: order, RetryIn: 5}, nil
 }
 
 // PollRedemption queries Orbitcard getSubscription for an active order and returns live ephemeral captcha data.
