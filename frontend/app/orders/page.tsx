@@ -59,6 +59,24 @@ function OrdersLookupContent() {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [autoPolling, setAutoPolling] = useState(false);
+  const [recentOrders, setRecentOrders] = useState<{ orderNo: string; email: string; title: string }[]>([]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("guapi_recent_orders");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { orderNo: string; email: string; title: string }[];
+        if (Array.isArray(parsed)) setRecentOrders(parsed.slice(0, 5));
+      }
+      const savedEmail = window.localStorage.getItem("guapi_last_email");
+      if (savedEmail && !buyerEmail) {
+        setBuyerEmail(savedEmail);
+      }
+    } catch {
+      // ignore
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const qOrder = searchParams.get("order_no");
   const qToken = searchParams.get("token");
@@ -323,8 +341,32 @@ function OrdersLookupContent() {
               </Button>
             </form>
 
-            <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3 text-[11px] text-zinc-400 leading-relaxed">
-              忘记查单密码？请联系站点管理员提供订单号或付款凭证核对后人工提取。
+            <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3 text-[11px] text-zinc-400 leading-relaxed space-y-2">
+              {recentOrders.length > 0 && (
+                <div className="space-y-1.5 pb-2 border-b border-white/[0.06]">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                    本机最近下单记录（点击快捷填入）
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {recentOrders.map((ro) => (
+                      <button
+                        key={ro.orderNo}
+                        type="button"
+                        onClick={() => {
+                          setOrderNo(ro.orderNo);
+                          setBuyerEmail(ro.email);
+                          toast.info(`已填入订单 ${ro.orderNo}，请输入查单密码后查询`);
+                        }}
+                        className="rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.1] px-2.5 py-1 font-mono text-[10px] text-zinc-200 transition-colors cursor-pointer"
+                        title={ro.title}
+                      >
+                        {ro.orderNo.slice(-10)} · {ro.title.slice(0, 10)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div>忘记查单密码？请联系站点管理员提供订单号或付款凭证核对后人工提取。</div>
             </div>
             </div>
           </SpotlightCard>

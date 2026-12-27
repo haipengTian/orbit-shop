@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,6 +21,15 @@ import (
 
 func main() {
 	cfg := config.Load()
+
+	if strings.EqualFold(cfg.AppEnv, "production") {
+		if len(cfg.MasterKey) < 24 || strings.Contains(cfg.MasterKey, "dev-insecure") {
+			log.Fatalf("[security] refusing to start in production with weak or default APP_MASTER_KEY")
+		}
+		if !cfg.CookieSecure {
+			log.Printf("[security-warning] COOKIE_SECURE=false in production; recommend setting COOKIE_SECURE=true behind HTTPS")
+		}
+	}
 
 	db, err := model.InitDB(cfg)
 	if err != nil {

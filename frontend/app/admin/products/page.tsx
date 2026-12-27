@@ -31,7 +31,6 @@ import {
   AdminEmptyState,
   AdminPageHeader,
   ConfirmDialog,
-  StatusBadge,
   cardModeLabel,
   formatMoney,
 } from "@/components/admin/ui-kit";
@@ -100,6 +99,7 @@ export default function AdminProductsPage() {
   const [regions, setRegions] = useState<{ code: string; default: boolean }[]>([]);
   const [editing, setEditing] = useState<Partial<Product> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -167,6 +167,24 @@ export default function AdminProductsPage() {
       toast.error(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function toggleProductEnabled(p: Product, nextEnabled: boolean) {
+    setTogglingId(p.id);
+    try {
+      await apiRequest(`/api/v1/admin/products/${p.id}/enabled`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      setProducts((prev) =>
+        prev.map((item) => (item.id === p.id ? { ...item, enabled: nextEnabled } : item))
+      );
+      toast.success(nextEnabled ? `已上架「${p.title}」` : `已下架「${p.title}」`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "切换状态失败");
+    } finally {
+      setTogglingId(null);
     }
   }
 
@@ -306,7 +324,17 @@ export default function AdminProductsPage() {
                   <span className="text-muted-foreground"> / 已售 {p.sold_count}</span>
                 </TableCell>
                 <TableCell className="px-4 py-3">
-                  <StatusBadge status={p.enabled ? "active" : "void"} label={p.enabled ? "已上架" : "已下架"} />
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      checked={Boolean(p.enabled)}
+                      disabled={togglingId === p.id}
+                      onCheckedChange={(v) => toggleProductEnabled(p, v)}
+                      aria-label={`切换 ${p.title} 上下架状态`}
+                    />
+                    <span className={`text-xs ${p.enabled ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-muted-foreground"}`}>
+                      {p.enabled ? "已上架" : "已下架"}
+                    </span>
+                  </div>
                 </TableCell>
                 <DataTableActionCell>
                   <div className="inline-flex items-center gap-0.5">

@@ -41,9 +41,28 @@ interface OrbitSubItem {
   created_at: string;
 }
 
+interface ZovoDirectOrderItem {
+  id: number;
+  product?: string;
+  plan?: string;
+  status?: string;
+  stage?: string;
+  account_email?: string;
+  card_id?: number;
+  service_fee_minor?: number;
+  service_fee_status?: string;
+  final_amount_minor?: number;
+  currency?: string;
+  renewal_status?: string;
+  client_request_id?: string;
+  failure_reason?: string;
+  created_at?: string;
+}
+
 export default function AdminRedemptionsPage() {
   const [localList, setLocalList] = useState<RedemptionOrder[]>([]);
   const [orbitList, setOrbitList] = useState<OrbitSubItem[]>([]);
+  const [zovoList, setZovoList] = useState<ZovoDirectOrderItem[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [loading, setLoading] = useState(false);
@@ -75,10 +94,22 @@ export default function AdminRedemptionsPage() {
     }
   }, []);
 
+  const loadZovoDirectOrders = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ list?: ZovoDirectOrderItem[]; orders?: ZovoDirectOrderItem[] }>(
+        "/api/v1/admin/zovo/direct/orders?page=1&page_size=30"
+      );
+      setZovoList(res.list || res.orders || []);
+    } catch {
+      // ignore if zovo not configured
+    }
+  }, []);
+
   useEffect(() => {
     loadLocal();
     loadOrbitSubs();
-  }, [loadLocal, loadOrbitSubs]);
+    loadZovoDirectOrders();
+  }, [loadLocal, loadOrbitSubs, loadZovoDirectOrders]);
 
   async function forceReconcile(orderNo: string) {
     try {
@@ -106,6 +137,7 @@ export default function AdminRedemptionsPage() {
             onClick={() => {
               loadLocal();
               loadOrbitSubs();
+              loadZovoDirectOrders();
             }}
           >
             <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
@@ -121,6 +153,9 @@ export default function AdminRedemptionsPage() {
           </TabsTrigger>
           <TabsTrigger value="orbit" className={CREDIT_TAB_TRIGGER}>
             Orbitcard 订阅订单快照 ({orbitList.length})
+          </TabsTrigger>
+          <TabsTrigger value="zovo" className={CREDIT_TAB_TRIGGER}>
+            ZovoCard 直充快照 ({zovoList.length})
           </TabsTrigger>
         </TabsList>
 
@@ -283,6 +318,69 @@ export default function AdminRedemptionsPage() {
                       ${o.service_fee} · {o.fee_status}
                     </TableCell>
                     <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">{o.created_at}</TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </DataTableFrame>
+        </TabsContent>
+
+        <TabsContent value="zovo" className="space-y-4">
+          <DataTableFrame>
+            <TableHeader className="bg-muted/30">
+              <TableRow className="border-b border-dashed hover:bg-transparent">
+                <TableHead className="px-4 text-xs">Zovo 订单号 / 幂等单号</TableHead>
+                <TableHead className="px-4 text-xs">产品 / 套餐</TableHead>
+                <TableHead className="px-4 text-xs">目标账号 / 支付卡</TableHead>
+                <TableHead className="px-4 text-xs">状态 / 阶段</TableHead>
+                <TableHead className="px-4 text-xs">服务费 / 续费</TableHead>
+                <TableHead className="px-4 text-xs">创建时间</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {zovoList.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <AdminEmptyState
+                      icon={Zap}
+                      title="暂无 ZovoCard 直充订单快照"
+                      description="启用 ZovoCard 通道并产生直充订单后，上游实时快照会同步展示于此。"
+                    />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                zovoList.map((z) => (
+                  <TableRow key={z.id} className="border-dashed hover:bg-muted/40">
+                    <TableCell className="px-4 py-2.5 font-mono text-xs">
+                      <div className="font-medium">#{z.id}</div>
+                      <div className="text-[11px] text-muted-foreground">{z.client_request_id || "-"}</div>
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 text-xs font-mono">
+                      {z.product || "gpt"} / {z.plan || "-"}
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 text-xs">
+                      <div className="font-mono">{z.account_email || "-"}</div>
+                      <div className="text-[11px] text-muted-foreground font-mono">
+                        {z.card_id ? `卡 #${z.card_id}` : "-"}
+                      </div>
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 text-xs">
+                      <StatusBadge status={z.status} />
+                      {z.failure_reason && (
+                        <div className="text-[11px] text-destructive max-w-[200px] truncate mt-0.5" title={z.failure_reason}>
+                          {z.failure_reason}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 text-xs font-mono">
+                      <div>
+                        ${((z.service_fee_minor || 0) / 100).toFixed(2)} ({z.service_fee_status || "-"})
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">续费：{z.renewal_status || "-"}</div>
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                      {z.created_at || "-"}
+                    </TableCell>
                   </TableRow>
                 ))
               )}

@@ -27,6 +27,8 @@ import {
   Database,
   ExternalLink,
   Sparkles,
+  Pencil,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -213,6 +215,17 @@ interface WebhookLogRow {
   otp?: string;
   summary: string;
   created_at: string;
+}
+
+interface ZovoCardRule {
+  product: string;
+  count_failures: boolean;
+  light_max_uses: number;
+  pro20_max_uses: number;
+  select_mode: string;
+  strict_select: boolean;
+  auto_switch_on_fail: boolean;
+  max_auto_switches: number;
 }
 
 interface ZovoRegistryPlan {
@@ -413,6 +426,43 @@ export default function AdminZovoCardPage() {
   const [deleteCardId, setDeleteCardId] = useState<number | null>(null);
   const [deletingCard, setDeletingCard] = useState(false);
 
+  // Local ZovoCard Pool Edit / Remove & Upstream Card Rules
+  const [editPoolDialog, setEditPoolDialog] = useState<{
+    open: boolean;
+    item: ZovoPoolItem | null;
+    maxUsage: string;
+    status: string;
+    note: string;
+  }>({ open: false, item: null, maxUsage: "3", status: "active", note: "" });
+  const [savingPoolItem, setSavingPoolItem] = useState(false);
+  const [removePoolTarget, setRemovePoolTarget] = useState<ZovoPoolItem | null>(null);
+  const [removingPoolItem, setRemovingPoolItem] = useState(false);
+  const [resettingUsage, setResettingUsage] = useState(false);
+  const [cardRulesDialog, setCardRulesDialog] = useState<{
+    open: boolean;
+    loading: boolean;
+    saving: boolean;
+    rules: ZovoCardRule[];
+    activeProduct: string;
+    form: ZovoCardRule;
+  }>({
+    open: false,
+    loading: false,
+    saving: false,
+    rules: [],
+    activeProduct: "gpt",
+    form: {
+      product: "gpt",
+      count_failures: false,
+      light_max_uses: 3,
+      pro20_max_uses: 1,
+      select_mode: "least_used",
+      strict_select: false,
+      auto_switch_on_fail: true,
+      max_auto_switches: 2,
+    },
+  });
+
   // Global GPT Pricing & FX
   const [gptPrices, setGptPrices] = useState<GPTPriceRow[]>([]);
   const [binRates, setBinRates] = useState<CardBinRateRow[]>([]);
@@ -442,6 +492,7 @@ export default function AdminZovoCardPage() {
   const [catalogEntries, setCatalogEntries] = useState<ZovoCatalogEntry[]>([]);
   const [catalogFilter, setCatalogFilter] = useState("all");
   const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [defaultCardProductCode, setDefaultCardProductCode] = useState("");
   const [fxRateCNY, setFxRateCNY] = useState("7.30");
   const [openCardFeeUSD, setOpenCardFeeUSD] = useState("1.50");
   const [cardMaxUsesForCost, setCardMaxUsesForCost] = useState("3");
@@ -549,6 +600,7 @@ export default function AdminZovoCardPage() {
         const pool = gptAllowed.length > 0 ? gptAllowed : prodRes.value;
         const cheapestCard = [...pool].sort((a, b) => (a.open_fee || 0) - (b.open_fee || 0))[0];
         if (cheapestCard) {
+          setDefaultCardProductCode((prev) => prev || cheapestCard.product_code);
           setOpenCardFeeUSD(String(Number(cheapestCard.open_fee || 0).toFixed(2)));
           setRechargeFeePct(String(Number((cheapestCard.recharge_fee || 0) * 100).toFixed(2)));
         }
@@ -764,6 +816,97 @@ export default function AdminZovoCardPage() {
     }
   }
 
+  async function savePoolItemEdit() {
+    if (!editPoolDialog.item) return;
+    setSavingPoolItem(true);
+    try {
+      const maxUse = Math.max(1, Number(editPoolDialog.maxUsage) || 1);
+      await apiRequest(`/api/v1/admin/card-pool/${editPoolDialog.item.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          max_usage: maxUse,
+          status: editPoolDialog.status,
+          note: editPoolDialog.note,
+        }),
+      });
+      toast.success(`已更新卡池配置（上限 ${maxUse} 次）`);
+      setEditPoolDialog((prev) => ({ ...prev, open: false, item: null }));
+      loadCardsAndPool(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "更新卡池项失败");
+    } finally {
+      setSavingPoolItem(false);
+    }
+  }
+
+  async function confirmRemovePoolItem() {
+    if (!removePoolTarget) return;
+    setRemovingPoolItem(true);
+    try {
+      await apiRequest(`/api/v1/admin/card-pool/${removePoolTarget.id}`, {
+        method: "DELETE",
+      });
+      toast.success(`已将 ZovoCard #${removePoolTarget.orbit_card_id} 移出本地卡池`);
+      setRemovePoolTarget(null);
+      loadCardsAndPool(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "移出卡池失败");
+    } finally {
+      setRemovingPoolItem(false);
+    }
+  }
+
+  async function handleResetFailedUsage() {
+    setResettingUsage(true);
+    try {
+      await apiRequest("/api/v1/admin/zovo/direct/reset-usage", {
+        method: "POST",
+        body: JSON.stringify({ card_ids: [], scope: "failed" }),
+      });
+      toast.success("已一键清理所有卡片的失败冷却记录");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "清理失败冷却失败");
+    } finally {
+      setResettingUsage(false);
+    }
+  }
+
+  async function openCardRulesModal() {
+    setCardRulesDialog((prev) => ({ ...prev, open: true, loading: true }));
+    try {
+      const res = await apiRequest<ZovoCardRule[] | { rules?: ZovoCardRule[]; list?: ZovoCardRule[] }>(
+        "/api/v1/admin/zovo/direct/card-rules"
+      );
+      const list: ZovoCardRule[] = Array.isArray(res) ? res : res?.rules || res?.list || [];
+      const first = list.find((r) => r.product === "gpt") || list[0];
+      setCardRulesDialog((prev) => ({
+        ...prev,
+        loading: false,
+        rules: list,
+        activeProduct: first?.product || prev.activeProduct,
+        form: first ? { ...first } : prev.form,
+      }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "读取上游选卡规则失败");
+      setCardRulesDialog((prev) => ({ ...prev, loading: false }));
+    }
+  }
+
+  async function saveCardRule() {
+    setCardRulesDialog((prev) => ({ ...prev, saving: true }));
+    try {
+      await apiRequest("/api/v1/admin/zovo/direct/card-rules", {
+        method: "PUT",
+        body: JSON.stringify(cardRulesDialog.form),
+      });
+      toast.success(`已更新 ZovoCard ${cardRulesDialog.form.product} 上游选卡规则`);
+      setCardRulesDialog((prev) => ({ ...prev, saving: false, open: false }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存上游选卡规则失败");
+      setCardRulesDialog((prev) => ({ ...prev, saving: false }));
+    }
+  }
+
   const lowestGptPriceMap = (() => {
     const map: Record<string, { usd: number; country: string; currency: string; bin: string }> = {};
     for (const row of gptPrices) {
@@ -880,6 +1023,7 @@ export default function AdminZovoCardPage() {
           price_cny: saleCNY,
           original_price_cny: (Number(saleCNY) * 1.2).toFixed(2),
           card_mode: "pool_or_create",
+          orbit_product_code: defaultCardProductCode,
           initial_card_amount: initCardAmt,
           required_card_balance: requiredBal,
           card_max_usage: maxUsesNum,
@@ -1274,11 +1418,11 @@ export default function AdminZovoCardPage() {
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-[11px]">Prod Webhook Secret (whsec_)</Label>
+                    <Label className="text-[11px]">Prod Webhook Secret (whsec_，多个密钥可用逗号分隔)</Label>
                     <Input
                       value={cfg.prod_webhook_secret}
                       onChange={(e) => setCfg({ ...cfg, prod_webhook_secret: e.target.value })}
-                      placeholder="whsec_..."
+                      placeholder="whsec_密钥级,whsec_通用回调（可选逗号拼接双密钥）"
                       className="h-8 text-xs font-mono"
                     />
                   </div>
@@ -1297,10 +1441,18 @@ export default function AdminZovoCardPage() {
         {/* TAB 2: ZOVOCARD CARDS & POOL */}
         <TabsContent value="cards" className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => loadCardsAndPool(true)} disabled={loadingCards}>
                 <RefreshCw className={`size-3.5 mr-1.5 ${loadingCards ? "animate-spin" : ""}`} />
                 实时同步余额 (sync=1)
+              </Button>
+              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={openCardRulesModal}>
+                <SlidersHorizontal className="size-3.5 mr-1.5" />
+                上游选卡规则
+              </Button>
+              <Button variant="outline" size="sm" className="h-8 text-xs" onClick={handleResetFailedUsage} disabled={resettingUsage}>
+                <RotateCcw className={`size-3.5 mr-1.5 ${resettingUsage ? "animate-spin" : ""}`} />
+                {resettingUsage ? "清理中..." : "一键清理失败冷却"}
               </Button>
             </div>
             <Button size="sm" className="h-8 text-xs" onClick={openNewCardModal}>
@@ -1398,25 +1550,59 @@ export default function AdminZovoCardPage() {
                   <TableHead className="px-4 text-xs">脱敏卡号</TableHead>
                   <TableHead className="px-4 text-xs">已用 / 上限</TableHead>
                   <TableHead className="px-4 text-xs">状态</TableHead>
-                  <TableHead className="px-4 text-xs">锁定订单</TableHead>
+                  <TableHead className="px-4 text-xs">锁定订单 / 备注</TableHead>
+                  <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-28">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {poolItems.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center text-xs text-muted-foreground py-6">
+                    <TableCell colSpan={7} className="text-center text-xs text-muted-foreground py-6">
                       暂无已入池 ZovoCard 卡片，可在上方卡列表点击「入池」或申请新卡自动入池
                     </TableCell>
                   </TableRow>
                 ) : (
                   poolItems.map((item) => (
-                    <TableRow key={item.id} className="border-dashed">
+                    <TableRow key={item.id} className="border-dashed group hover:bg-muted/40">
                       <TableCell className="px-4 py-2 font-mono text-xs">#{item.orbit_card_id}</TableCell>
                       <TableCell className="px-4 py-2 font-mono text-xs">{item.product_code || "通用"}</TableCell>
                       <TableCell className="px-4 py-2 font-mono text-xs">{item.masked_card_no || "-"}</TableCell>
                       <TableCell className="px-4 py-2 font-mono text-xs">{item.usage_count} / {item.max_usage}</TableCell>
                       <TableCell className="px-4 py-2"><StatusBadge status={item.status} /></TableCell>
-                      <TableCell className="px-4 py-2 font-mono text-xs text-muted-foreground">{item.locked_by_order_no || "-"}</TableCell>
+                      <TableCell className="px-4 py-2 font-mono text-xs text-muted-foreground">
+                        <div>{item.locked_by_order_no || "-"}</div>
+                        {item.note && <div className="text-[10px] truncate max-w-[180px]">{item.note}</div>}
+                      </TableCell>
+                      <DataTableActionCell>
+                        <div className="inline-flex items-center gap-0.5">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7"
+                            title="调整上限与状态"
+                            onClick={() =>
+                              setEditPoolDialog({
+                                open: true,
+                                item,
+                                maxUsage: String(item.max_usage || 3),
+                                status: item.status || "active",
+                                note: item.note || "",
+                              })
+                            }
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 text-destructive"
+                            title="移出本地卡池（不删上游卡）"
+                            onClick={() => setRemovePoolTarget(item)}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      </DataTableActionCell>
                     </TableRow>
                   ))
                 )}
@@ -1462,6 +1648,33 @@ export default function AdminZovoCardPage() {
               })}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {cardProducts.length > 0 && (
+                <Select
+                  value={defaultCardProductCode || "__none"}
+                  onValueChange={(v) => {
+                    const code = v === "__none" ? "" : v;
+                    setDefaultCardProductCode(code);
+                    const picked = cardProducts.find((p) => p.product_code === code);
+                    if (picked) {
+                      setOpenCardFeeUSD(String(Number(picked.open_fee || 0).toFixed(2)));
+                      setRechargeFeePct(String(Number((picked.recharge_fee || 0) * 100).toFixed(2)));
+                    }
+                  }}
+                >
+                  <SelectTrigger className="h-8! w-52 text-xs">
+                    <SelectValue placeholder="默认自动开卡卡段" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none">不指定默认开卡段</SelectItem>
+                    {cardProducts.map((cp) => (
+                      <SelectItem key={cp.product_code} value={cp.product_code}>
+                        {cp.product_code} · 开卡${cp.open_fee} · 充{(cp.recharge_fee * 100).toFixed(1)}%
+                        {cp.google_chatgpt_blocked ? " [禁GPT]" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1 text-xs">
                 <span className="text-muted-foreground">开卡费 $</span>
                 <Input
@@ -2247,6 +2460,212 @@ export default function AdminZovoCardPage() {
         loading={deletingCard}
         onConfirm={confirmDeleteZovoCard}
       />
+
+      {/* Edit Local Pool Item Dialog */}
+      <Dialog
+        open={editPoolDialog.open}
+        onOpenChange={(o) => setEditPoolDialog((prev) => ({ ...prev, open: o }))}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>调整本地卡池配置 #{editPoolDialog.item?.orbit_card_id}</DialogTitle>
+            <DialogDescription>修改单卡最大充值次数、状态或备注（不会影响上游卡状态）</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs">最大充值次数 (max_usage)</Label>
+              <Input
+                type="number"
+                min={1}
+                value={editPoolDialog.maxUsage}
+                onChange={(e) => setEditPoolDialog((prev) => ({ ...prev, maxUsage: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">卡池状态</Label>
+              <Select
+                value={editPoolDialog.status}
+                onValueChange={(v) => setEditPoolDialog((prev) => ({ ...prev, status: v }))}
+              >
+                <SelectTrigger className="w-full h-9 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="active">可用 (active)</SelectItem>
+                  <SelectItem value="exhausted">已用尽 (exhausted)</SelectItem>
+                  <SelectItem value="frozen">暂停 (frozen)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">备注</Label>
+              <Input
+                value={editPoolDialog.note}
+                onChange={(e) => setEditPoolDialog((prev) => ({ ...prev, note: e.target.value }))}
+                placeholder="如：一卡3充主力卡"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setEditPoolDialog((prev) => ({ ...prev, open: false }))}>
+              取消
+            </Button>
+            <Button size="sm" onClick={savePoolItemEdit} disabled={savingPoolItem}>
+              {savingPoolItem ? "保存中..." : "保存调整"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(removePoolTarget)}
+        onOpenChange={(o) => !o && setRemovePoolTarget(null)}
+        title={`确认将 ZovoCard #${removePoolTarget?.orbit_card_id ?? ""} 移出本地卡池？`}
+        description="仅从本站自动派卡池移除，不会删除 ZovoCard 上游卡片或影响卡内余额。"
+        confirmText="移出卡池"
+        destructive
+        loading={removingPoolItem}
+        onConfirm={confirmRemovePoolItem}
+      />
+
+      {/* Upstream ZovoCard Card Rules Dialog */}
+      <Dialog
+        open={cardRulesDialog.open}
+        onOpenChange={(o) => setCardRulesDialog((prev) => ({ ...prev, open: o }))}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>ZovoCard 上游直充选卡规则</DialogTitle>
+            <DialogDescription>
+              控制上游直充时的自动选卡、单卡上限与失败自动切卡重试策略
+            </DialogDescription>
+          </DialogHeader>
+          {cardRulesDialog.loading ? (
+            <div className="py-8 text-center text-xs text-muted-foreground">正在读取上游选卡规则...</div>
+          ) : (
+            <div className="space-y-3.5 text-xs">
+              <div className="space-y-1.5">
+                <Label className="text-xs">目标产品线</Label>
+                <Select
+                  value={cardRulesDialog.form.product}
+                  onValueChange={(prod) => {
+                    const found = cardRulesDialog.rules.find((r) => r.product === prod);
+                    setCardRulesDialog((prev) => ({
+                      ...prev,
+                      activeProduct: prod,
+                      form: found ? { ...found } : { ...prev.form, product: prod },
+                    }));
+                  }}
+                >
+                  <SelectTrigger className="w-full h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {["gpt", "gemini", "claude", "grok", "nous", "opencode", "x", "devin"].map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {PRODUCT_META[p]?.name || p} ({p})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">轻量档每卡上限 (light_max_uses)</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={cardRulesDialog.form.light_max_uses}
+                    onChange={(e) =>
+                      setCardRulesDialog((prev) => ({
+                        ...prev,
+                        form: { ...prev.form, light_max_uses: Math.max(1, Number(e.target.value) || 1) },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Pro20 档每卡上限 (pro20_max_uses)</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={cardRulesDialog.form.pro20_max_uses}
+                    onChange={(e) =>
+                      setCardRulesDialog((prev) => ({
+                        ...prev,
+                        form: { ...prev.form, pro20_max_uses: Math.max(1, Number(e.target.value) || 1) },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">选卡排序策略 (select_mode)</Label>
+                  <Select
+                    value={cardRulesDialog.form.select_mode || "least_used"}
+                    onValueChange={(v) =>
+                      setCardRulesDialog((prev) => ({ ...prev, form: { ...prev.form, select_mode: v } }))
+                    }
+                  >
+                    <SelectTrigger className="w-full h-9 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="least_used">最少使用优先 (least_used)</SelectItem>
+                      <SelectItem value="most_balance">最高余额优先 (most_balance)</SelectItem>
+                      <SelectItem value="newest">最新开卡优先 (newest)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">失败最大自动切卡次数</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={5}
+                    value={cardRulesDialog.form.max_auto_switches}
+                    onChange={(e) =>
+                      setCardRulesDialog((prev) => ({
+                        ...prev,
+                        form: { ...prev.form, max_auto_switches: Math.max(0, Number(e.target.value) || 0) },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="flex items-center justify-between rounded-lg border px-3 py-2">
+                  <span>失败后自动切换其他可用卡</span>
+                  <Switch
+                    checked={cardRulesDialog.form.auto_switch_on_fail}
+                    onCheckedChange={(v) =>
+                      setCardRulesDialog((prev) => ({ ...prev, form: { ...prev.form, auto_switch_on_fail: v } }))
+                    }
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-lg border px-3 py-2">
+                  <span>将失败尝试计入使用次数</span>
+                  <Switch
+                    checked={cardRulesDialog.form.count_failures}
+                    onCheckedChange={(v) =>
+                      setCardRulesDialog((prev) => ({ ...prev, form: { ...prev.form, count_failures: v } }))
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setCardRulesDialog((prev) => ({ ...prev, open: false }))}>
+              关闭
+            </Button>
+            <Button size="sm" onClick={saveCardRule} disabled={cardRulesDialog.saving || cardRulesDialog.loading}>
+              {cardRulesDialog.saving ? "保存中..." : "保存规则"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

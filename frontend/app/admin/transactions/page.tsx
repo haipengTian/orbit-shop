@@ -84,6 +84,38 @@ interface CardFlowRow {
   created_at?: string;
 }
 
+interface ZovoTxRow {
+  id?: string | number;
+  transaction_id?: string | number;
+  card_id?: number;
+  card_number?: string;
+  masked_card_number?: string;
+  type?: string;
+  transaction_type?: string;
+  status?: string;
+  amount?: number | string;
+  billing_amount?: number | string;
+  currency?: string;
+  billing_currency?: string;
+  merchant_name?: string;
+  merchant?: string;
+  decline_reason?: string;
+  created_at?: string;
+  transaction_time?: string;
+}
+
+interface ZovoBalanceLogRow {
+  id?: string | number;
+  type?: string;
+  action?: string;
+  amount?: number | string;
+  balance_before?: number | string;
+  balance_after?: number | string;
+  remark?: string;
+  description?: string;
+  created_at?: string;
+}
+
 export default function AdminTransactionsPage() {
   const [txList, setTxList] = useState<TransactionRow[]>([]);
   const [txPage, setTxPage] = useState(1);
@@ -96,6 +128,15 @@ export default function AdminTransactionsPage() {
   const [flowType, setFlowType] = useState<"recharge" | "refund">("recharge");
   const [flowList, setFlowList] = useState<CardFlowRow[]>([]);
   const [loadingFlow, setLoadingFlow] = useState(false);
+
+  const [zovoTxList, setZovoTxList] = useState<ZovoTxRow[]>([]);
+  const [zovoTxPage, setZovoTxPage] = useState(1);
+  const [zovoTxCardId, setZovoTxCardId] = useState("");
+  const [loadingZovoTx, setLoadingZovoTx] = useState(false);
+
+  const [zovoLogs, setZovoLogs] = useState<ZovoBalanceLogRow[]>([]);
+  const [zovoLogPage, setZovoLogPage] = useState(1);
+  const [loadingZovoLogs, setLoadingZovoLogs] = useState(false);
 
   const loadTransactions = useCallback(async () => {
     setLoadingTx(true);
@@ -139,6 +180,40 @@ export default function AdminTransactionsPage() {
     }
   }
 
+  const loadZovoTx = useCallback(async (sync = false, pageOverride?: number) => {
+    const targetPage = pageOverride ?? zovoTxPage;
+    setLoadingZovoTx(true);
+    try {
+      const qs = new URLSearchParams({ page: String(targetPage), page_size: "20" });
+      if (zovoTxCardId.trim()) qs.set("card_id", zovoTxCardId.trim());
+      if (sync) qs.set("sync", "1");
+      const res = await apiRequest<ZovoTxRow[] | { list?: ZovoTxRow[]; transactions?: ZovoTxRow[] }>(
+        `/api/v1/admin/zovo/transactions?${qs.toString()}`
+      );
+      setZovoTxList(Array.isArray(res) ? res : res?.list || res?.transactions || []);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "查询 ZovoCard 消费明细失败");
+    } finally {
+      setLoadingZovoTx(false);
+    }
+  }, [zovoTxPage, zovoTxCardId]);
+
+  const loadZovoLogs = useCallback(async (pageOverride?: number) => {
+    const targetPage = pageOverride ?? zovoLogPage;
+    setLoadingZovoLogs(true);
+    try {
+      const qs = new URLSearchParams({ page: String(targetPage), page_size: "20" });
+      const res = await apiRequest<ZovoBalanceLogRow[] | { list?: ZovoBalanceLogRow[]; logs?: ZovoBalanceLogRow[] }>(
+        `/api/v1/admin/zovo/balance-logs?${qs.toString()}`
+      );
+      setZovoLogs(Array.isArray(res) ? res : res?.list || res?.logs || []);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "查询 ZovoCard 账户流水失败");
+    } finally {
+      setLoadingZovoLogs(false);
+    }
+  }, [zovoLogPage]);
+
   useEffect(() => {
     loadTransactions();
   }, [loadTransactions]);
@@ -147,16 +222,29 @@ export default function AdminTransactionsPage() {
     <div className="space-y-6 pb-8">
       <AdminPageHeader
         title="交易明细与卡流水"
-        description="实时检索 Orbitcard 上游消费授权/清算/退款/拒付交易记录，以及平台卡充值/退款账务流水"
+        description="实时检索 Orbitcard 与 ZovoCard 双上游消费授权/清算/退款/拒付交易记录，以及平台账户充退账务流水"
       />
 
-      <Tabs defaultValue="transactions" className="space-y-5">
+      <Tabs
+        defaultValue="transactions"
+        className="space-y-5"
+        onValueChange={(v) => {
+          if (v === "zovo_tx" && zovoTxList.length === 0) loadZovoTx(false);
+          if (v === "zovo_logs" && zovoLogs.length === 0) loadZovoLogs();
+        }}
+      >
         <TabsList className={CREDIT_TABS_LIST}>
           <TabsTrigger value="transactions" className={CREDIT_TAB_TRIGGER}>
-            消费交易明细 (cardTransaction)
+            Orbitcard 消费明细
           </TabsTrigger>
           <TabsTrigger value="flow" className={CREDIT_TAB_TRIGGER}>
-            平台卡充退流水 (getCardFlow)
+            Orbitcard 卡充退流水
+          </TabsTrigger>
+          <TabsTrigger value="zovo_tx" className={CREDIT_TAB_TRIGGER}>
+            ZovoCard 消费明细
+          </TabsTrigger>
+          <TabsTrigger value="zovo_logs" className={CREDIT_TAB_TRIGGER}>
+            ZovoCard 账户流水
           </TabsTrigger>
         </TabsList>
 
@@ -363,6 +451,209 @@ export default function AdminTransactionsPage() {
               )}
             </TableBody>
           </DataTableFrame>
+        </TabsContent>
+
+        <TabsContent value="zovo_tx" className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Input
+              placeholder="ZovoCard 卡 ID（留空查全部）"
+              value={zovoTxCardId}
+              onChange={(e) => setZovoTxCardId(e.target.value)}
+              className="w-48 h-8 text-xs"
+            />
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => loadZovoTx(false)} disabled={loadingZovoTx}>
+              <RefreshCw className={`size-3.5 mr-1.5 ${loadingZovoTx ? "animate-spin" : ""}`} />
+              查询
+            </Button>
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => loadZovoTx(true)} disabled={loadingZovoTx}>
+              实时同步 (sync=1)
+            </Button>
+          </div>
+
+          <DataTableFrame>
+            <TableHeader className="bg-muted/30">
+              <TableRow className="border-b border-dashed hover:bg-transparent">
+                <TableHead className="px-4 text-xs">交易 ID</TableHead>
+                <TableHead className="px-4 text-xs">卡 ID / 卡号</TableHead>
+                <TableHead className="px-4 text-xs">类型 / 状态</TableHead>
+                <TableHead className="px-4 text-xs">金额 / 币种</TableHead>
+                <TableHead className="px-4 text-xs">商户 / 拒付原因</TableHead>
+                <TableHead className="px-4 text-xs">交易时间</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {zovoTxList.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <AdminEmptyState
+                      icon={ArrowLeftRight}
+                      title="暂无 ZovoCard 消费交易记录"
+                      description="在 ZovoCard 中台启用并产生虚拟卡消费后，点击「查询」或「实时同步」即可查看。"
+                    />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                zovoTxList.map((tx, idx) => (
+                  <TableRow key={String(tx.transaction_id || tx.id || idx)} className="border-dashed hover:bg-muted/40">
+                    <TableCell className="px-4 py-2.5 font-mono text-xs">{tx.transaction_id || tx.id || "-"}</TableCell>
+                    <TableCell className="px-4 py-2.5 font-mono text-xs">
+                      #{tx.card_id || "-"}
+                      {tx.masked_card_number || tx.card_number ? ` · ${tx.masked_card_number || tx.card_number}` : ""}
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 space-x-1.5">
+                      <Badge variant="outline" className="text-[11px] font-normal">
+                        {tx.type || tx.transaction_type || "-"}
+                      </Badge>
+                      <StatusBadge status={tx.status} />
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 font-mono text-xs tabular-nums font-semibold">
+                      {tx.billing_amount ?? tx.amount ?? "-"} {tx.billing_currency || tx.currency || "USD"}
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 text-xs">
+                      <div>{tx.merchant_name || tx.merchant || "-"}</div>
+                      {tx.decline_reason && (
+                        <div className="text-[11px] text-destructive mt-0.5">{tx.decline_reason}</div>
+                      )}
+                    </TableCell>
+                    <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                      {fmtTime(tx.transaction_time || tx.created_at)}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </DataTableFrame>
+
+          <div className="flex justify-end items-center gap-1.5 text-xs text-muted-foreground">
+            <Button
+              variant="outline"
+              size="icon"
+              className="size-8"
+              aria-label="上一页"
+              disabled={zovoTxPage <= 1}
+              onClick={() => {
+                const next = Math.max(1, zovoTxPage - 1);
+                setZovoTxPage(next);
+                loadZovoTx(false, next);
+              }}
+            >
+              <ChevronLeft className="size-3.5" />
+            </Button>
+            <span className="min-w-10 text-center tabular-nums">第 {zovoTxPage} 页</span>
+            <Button
+              variant="outline"
+              size="icon"
+              className="size-8"
+              aria-label="下一页"
+              disabled={zovoTxList.length < 20}
+              onClick={() => {
+                const next = zovoTxPage + 1;
+                setZovoTxPage(next);
+                loadZovoTx(false, next);
+              }}
+            >
+              <ChevronRight className="size-3.5" />
+            </Button>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="zovo_logs" className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => loadZovoLogs()} disabled={loadingZovoLogs}>
+              <RefreshCw className={`size-3.5 mr-1.5 ${loadingZovoLogs ? "animate-spin" : ""}`} />
+              刷新账户流水
+            </Button>
+          </div>
+
+          <DataTableFrame>
+            <TableHeader className="bg-muted/30">
+              <TableRow className="border-b border-dashed hover:bg-transparent">
+                <TableHead className="px-4 text-xs">流水 ID</TableHead>
+                <TableHead className="px-4 text-xs">变动类型</TableHead>
+                <TableHead className="px-4 text-xs">变动金额 (USD)</TableHead>
+                <TableHead className="px-4 text-xs">变动前 → 变动后</TableHead>
+                <TableHead className="px-4 text-xs">摘要说明</TableHead>
+                <TableHead className="px-4 text-xs">时间</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {zovoLogs.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6}>
+                    <AdminEmptyState
+                      icon={ReceiptText}
+                      title="暂无 ZovoCard 账户资金流水"
+                      description="配置并启用 ZovoCard 后，钱包充值、开卡、充卡、退款与直充服务费扣款明细均会记录于此。"
+                    />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                zovoLogs.map((l, idx) => {
+                  const amtNum = Number(l.amount ?? 0);
+                  return (
+                    <TableRow key={String(l.id || idx)} className="border-dashed hover:bg-muted/40">
+                      <TableCell className="px-4 py-2.5 font-mono text-xs">{l.id || "-"}</TableCell>
+                      <TableCell className="px-4 py-2.5">
+                        <Badge variant="outline" className="text-[11px] font-mono font-normal">
+                          {l.type || l.action || "-"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell
+                        className={`px-4 py-2.5 font-mono text-xs font-semibold tabular-nums ${
+                          amtNum >= 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {amtNum >= 0 ? "+" : ""}
+                        {fmtAmount(String(l.amount ?? ""))}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground tabular-nums">
+                        {l.balance_before !== undefined ? `$${fmtAmount(String(l.balance_before))}` : "-"} →{" "}
+                        {l.balance_after !== undefined ? `$${fmtAmount(String(l.balance_after))}` : "-"}
+                      </TableCell>
+                      <TableCell className="px-4 py-2.5 text-xs">{l.remark || l.description || "-"}</TableCell>
+                      <TableCell className="px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                        {fmtTime(l.created_at)}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </DataTableFrame>
+
+          <div className="flex justify-end items-center gap-1.5 text-xs text-muted-foreground">
+            <Button
+              variant="outline"
+              size="icon"
+              className="size-8"
+              aria-label="上一页"
+              disabled={zovoLogPage <= 1}
+              onClick={() => {
+                const next = Math.max(1, zovoLogPage - 1);
+                setZovoLogPage(next);
+                loadZovoLogs(next);
+              }}
+            >
+              <ChevronLeft className="size-3.5" />
+            </Button>
+            <span className="min-w-10 text-center tabular-nums">第 {zovoLogPage} 页</span>
+            <Button
+              variant="outline"
+              size="icon"
+              className="size-8"
+              aria-label="下一页"
+              disabled={zovoLogs.length < 20}
+              onClick={() => {
+                const next = zovoLogPage + 1;
+                setZovoLogPage(next);
+                loadZovoLogs(next);
+              }}
+            >
+              <ChevronRight className="size-3.5" />
+            </Button>
+          </div>
         </TabsContent>
       </Tabs>
     </div>

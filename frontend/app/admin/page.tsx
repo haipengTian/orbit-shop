@@ -124,6 +124,14 @@ export default function AdminDashboardPage() {
   const frozenNum = parseFloat(bal?.frozen_balance || "0") || 0;
   const totalNum = parseFloat(bal?.total_balance || "0") || 0;
   const estCardNum = parseFloat(bal?.estimated_card_balance || "0") || 0;
+  const orbitLowBalance = Boolean(!loading && data?.orbit_configured && !data?.orbit_error && bal && availableNum < 20);
+  const zovoLowBalance = Boolean(
+    !loading &&
+      data?.zovo_configured &&
+      !data?.zovo_error &&
+      data?.zovo_balance &&
+      data.zovo_balance.spendable_balance < 20
+  );
 
   return (
     <div className="space-y-10 pb-8">
@@ -184,6 +192,46 @@ export default function AdminDashboardPage() {
             >
               前往设置
             </Link>
+          </div>
+        )}
+
+        {(orbitLowBalance || zovoLowBalance) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/35 bg-amber-500/[0.06] px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0 text-amber-500" />
+              <span>
+                上游余额偏低预警：
+                {orbitLowBalance && (
+                  <>
+                    {" "}
+                    Orbitcard 可用余额仅 <strong className="font-mono">${formatMoney(availableNum)}</strong>
+                  </>
+                )}
+                {orbitLowBalance && zovoLowBalance ? "；" : ""}
+                {zovoLowBalance && (
+                  <>
+                    {" "}
+                    ZovoCard 可消费余额仅{" "}
+                    <strong className="font-mono">
+                      ${formatMoney(data?.zovo_balance?.spendable_balance)}
+                    </strong>
+                  </>
+                )}
+                ，低于 $20 可能导致自动开卡或自动补差失败，请及时充值。
+              </span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              {orbitLowBalance && (
+                <Link href="/admin/cards" className="font-medium underline underline-offset-4 hover:opacity-80">
+                  Orbitcard 卡池
+                </Link>
+              )}
+              {zovoLowBalance && (
+                <Link href="/admin/zovocard" className="font-medium underline underline-offset-4 hover:opacity-80">
+                  ZovoCard 中台
+                </Link>
+              )}
+            </div>
           </div>
         )}
 

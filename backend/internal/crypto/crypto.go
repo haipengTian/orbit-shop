@@ -130,3 +130,43 @@ func VerifyOrderAccessToken(masterKey, orderNo, token string) bool {
 	expected := SignOrderAccessToken(masterKey, orderNo)
 	return hmac.Equal([]byte(expected), []byte(token))
 }
+
+func SignRedeemAccessToken(masterKey, clientOrderNo string) string {
+	mac := hmac.New(sha256.New, deriveKey(masterKey))
+	mac.Write([]byte("redeem-access:" + clientOrderNo))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func VerifyRedeemAccessToken(masterKey, clientOrderNo, token string) bool {
+	if strings.TrimSpace(token) == "" {
+		return false
+	}
+	expected := SignRedeemAccessToken(masterKey, clientOrderNo)
+	return hmac.Equal([]byte(expected), []byte(token))
+}
+
+const encFieldPrefix = "enc:v1:"
+
+// EncryptField encrypts a non-empty string with AES-256-GCM and tags it with enc:v1:.
+func EncryptField(masterKey, plaintext string) string {
+	if strings.TrimSpace(plaintext) == "" || strings.HasPrefix(plaintext, encFieldPrefix) {
+		return plaintext
+	}
+	enc, err := EncryptAESGCM(masterKey, []byte(plaintext))
+	if err != nil {
+		return plaintext
+	}
+	return encFieldPrefix + enc
+}
+
+// DecryptField transparently decrypts an enc:v1:-prefixed value (or returns legacy plaintext unchanged).
+func DecryptField(masterKey, stored string) string {
+	if !strings.HasPrefix(stored, encFieldPrefix) {
+		return stored
+	}
+	plain, err := DecryptAESGCM(masterKey, strings.TrimPrefix(stored, encFieldPrefix))
+	if err != nil {
+		return ""
+	}
+	return string(plain)
+}

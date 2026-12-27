@@ -182,4 +182,5 @@ export interface RedeemStatusResponse {
   order: RedemptionOrder;
   captcha?: CaptchaChallenge | null;
   retry_in_seconds?: number;
+  redeem_token?: string;
 }

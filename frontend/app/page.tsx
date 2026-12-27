@@ -107,7 +107,7 @@ export default function StorefrontPage() {
               瓜皮发卡 · AI 订阅直充终端
             </h1>
             <p className="text-[13px] text-zinc-400 max-w-xl leading-relaxed">
-              自助购买高熵 CDK 充值卡密，免注册即时发卡，独立虚拟银行卡一卡一充直达本人账号。
+              自助购买高熵 CDK 卡密或静态住宅家宽 IP，免注册即时自动交付，独立虚拟银行卡极速直充本人账号。
             </p>
           </div>
 
@@ -119,7 +119,7 @@ export default function StorefrontPage() {
             </div>
             <div className="px-4 py-2.5">
               <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">CHANNEL</div>
-              <div className="mt-0.5 font-mono text-xs font-semibold text-white">一卡一充</div>
+              <div className="mt-0.5 font-mono text-xs font-semibold text-white">独立虚拟卡</div>
             </div>
             <div className="px-4 py-2.5">
               <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">FAILSAFE</div>

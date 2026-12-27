@@ -36,57 +36,137 @@ interface RedeemPlan {
   seat_configuration: string;
 }
 
-function getCredentialMeta(serviceCode?: string) {
-  switch ((serviceCode || "chatgpt").toLowerCase()) {
+function normalizeServiceFamily(serviceCode?: string): string {
+  const code = (serviceCode || "chatgpt").toLowerCase();
+  if (code === "chatgpt" || code === "gpt") return "gpt";
+  return code;
+}
+
+const SERVICE_FAMILY_LABELS: Record<string, string> = {
+  gpt: "ChatGPT",
+  gemini: "Gemini",
+  claude: "Claude",
+  grok: "Grok",
+  nous: "Hermes",
+  opencode: "opencode",
+  x: "X Premium",
+  devin: "Devin",
+};
+
+interface CredentialMeta {
+  serviceName: string;
+  label: string;
+  placeholder: string;
+  isGPT: boolean;
+  step1: string;
+  step2: string;
+  step2Links?: { label: string; href: string; tone?: "emerald" | "amber" }[];
+  successHint: string;
+}
+
+function getCredentialMeta(serviceCode?: string): CredentialMeta {
+  switch (normalizeServiceFamily(serviceCode)) {
     case "claude":
       return {
+        serviceName: "Claude",
         label: "Claude Session Key (sk-ant-...)",
         placeholder: "请粘贴 Claude 登录 Cookie 中的 sessionKey（以 sk-ant-... 开头）",
         isGPT: false,
+        step1: "在当前浏览器登录需要升级的 claude.ai 账号。",
+        step2: "按 F12 打开开发者工具 → Application → Cookies → claude.ai，复制 sessionKey 值（sk-ant-...）。",
+        step2Links: [{ label: "打开 claude.ai", href: "https://claude.ai", tone: "amber" }],
+        successHint: "订阅已成功到账！请刷新 claude.ai 页面查看最新会员状态。",
       };
     case "grok":
       return {
+        serviceName: "Grok",
         label: "Grok SSO Cookie",
         placeholder: "请粘贴 grok.com 的 sso Cookie 值（eyJ... 或整段 Cookie）",
         isGPT: false,
+        step1: "在当前浏览器登录需要充值的 grok.com 账号。",
+        step2: "按 F12 打开开发者工具 → Application → Cookies → grok.com，复制 sso Cookie 值（eyJ...）。",
+        step2Links: [{ label: "打开 grok.com", href: "https://grok.com", tone: "amber" }],
+        successHint: "订阅已成功到账！请刷新 grok.com 页面查看 SuperGrok 状态。",
       };
     case "x":
       return {
+        serviceName: "X (Twitter)",
         label: "X (Twitter) auth_token",
         placeholder: "请粘贴 x.com Cookie 中的 auth_token 值",
         isGPT: false,
+        step1: "在当前浏览器登录需要开通的 x.com 账号。",
+        step2: "按 F12 打开开发者工具 → Application → Cookies → x.com，复制 auth_token 值。",
+        step2Links: [{ label: "打开 x.com", href: "https://x.com", tone: "amber" }],
+        successHint: "X Premium 已成功到账！请刷新 x.com 查看会员权益。",
       };
     case "devin":
       return {
+        serviceName: "Devin",
         label: "Devin 登录凭据",
         placeholder: "请粘贴 邮箱----密码 或 auth1_... 登录令牌",
         isGPT: false,
+        step1: "准备好需要充值的 Devin 账号（支持邮箱密码或登录令牌）。",
+        step2: "按「邮箱----密码」格式填写，或粘贴 auth1_... 登录令牌。",
+        step2Links: [{ label: "打开 app.devin.ai", href: "https://app.devin.ai", tone: "amber" }],
+        successHint: "Devin 套餐已成功到账！请刷新 Devin 控制台查看最新额度。",
       };
     case "gemini":
       return {
+        serviceName: "Google Gemini",
         label: "Google 登录凭据（Cookie JSON 或 邮箱----密码）",
         placeholder: "请粘贴 Google 登录 Cookie JSON，或 邮箱----密码 / 邮箱----密码----TOTP密钥",
         isGPT: false,
+        step1: "确认目标 Google 账号地区与家庭组状态正常（无冲突订阅）。",
+        step2: "导出 Google 登录 Cookie JSON，或直接按「邮箱----密码」（开启 2FA 则为「邮箱----密码----TOTP密钥」）格式填写。",
+        step2Links: [{ label: "打开 gemini.google.com", href: "https://gemini.google.com", tone: "amber" }],
+        successHint: "Google One AI / Gemini 会员已成功到账！请刷新 Gemini 页面查看最新套餐。",
       };
     case "nous":
       return {
+        serviceName: "Hermes (Nous)",
         label: "Hermes (Nous) 登录凭据",
         placeholder: "请粘贴含 nas-session 的 Cookie 串，或 邮箱----收信链接",
         isGPT: false,
+        step1: "在浏览器登录需要充值的 Hermes / Nous 账号。",
+        step2: "复制包含 nas-session 的 Cookie 字符串，或按「邮箱----收信链接」格式粘贴。",
+        successHint: "Hermes 会员已成功到账！请刷新账户页面查看最新额度。",
       };
     case "opencode":
       return {
+        serviceName: "opencode.ai",
         label: "opencode.ai 会话 Cookie (__Host-console_session)",
         placeholder: "请粘贴 __Host-console_session=st_... 或直接粘贴 st_... 令牌",
         isGPT: false,
+        step1: "在当前浏览器登录需要充值的 opencode.ai 控制台。",
+        step2: "按 F12 打开开发者工具 → Application → Cookies → opencode.ai，复制 __Host-console_session 的值（st_...）。",
+        step2Links: [{ label: "打开 opencode.ai", href: "https://opencode.ai", tone: "amber" }],
+        successHint: "opencode.ai 订阅已成功到账！请刷新控制台查看最新套餐。",
       };
     default:
       return {
+        serviceName: "ChatGPT",
         label: "Session 载荷 / JSON",
         placeholder: "请粘贴完整的 ChatGPT Session JSON，需包含有效的 accessToken...",
         isGPT: true,
+        step1: "在当前浏览器登录需要充值的 ChatGPT 账号。",
+        step2: "可使用一键导出助手（支持四端），或直接打开接口页全选复制 JSON：",
+        step2Links: [
+          { label: "session.thpvip.com（一键导出助手）", href: "https://session.thpvip.com", tone: "emerald" },
+          { label: "chatgpt.com/api/auth/session", href: "https://chatgpt.com/api/auth/session", tone: "amber" },
+        ],
+        successHint: "订阅已成功到账！请刷新 ChatGPT 页面查看最新会员状态。",
       };
   }
+}
+
+interface CDKCheckInfo {
+  valid: boolean;
+  status: string;
+  product_id?: number;
+  title?: string;
+  service_code?: string;
+  plan_type?: string;
+  plan_badge?: string;
 }
 
 function loadStripeScript(): Promise<void> {
@@ -110,20 +190,20 @@ function loadStripeScript(): Promise<void> {
 
 const i18n = {
   zh: {
-    brand: "GPT 激活控制台",
+    brand: "AI 订阅激活控制台",
     connected: "服务可连接",
     disconnected: "服务待接入",
     sectionTag: "ACTIVATION",
     startTitle: "开始充值",
     selectPlan: "选择充值产品",
-    selectPlanSub: "请选择卡密对应的产品档位。",
+    selectPlanSub: "粘贴卡密可自动识别对应产品档位，也可手动切换。",
     cdkLabel: "授权卡密 / CDK",
     cdkRequired: "必填项",
     cdkPlaceholder: "请输入购买获得或管理员发放的完整卡密",
     sessionLabel: "Session 载荷 / JSON",
     getSession: "前往获取 Session",
     sessionPlaceholder: "请粘贴完整的 ChatGPT Session JSON，需包含有效的 accessToken...",
-    sessionEmptyHint: "填写 Session 后将自动在本地显示目标账号（不会写入存储）",
+    sessionEmptyHint: "凭据仅在服务端内存即时使用，提交后立即销毁，绝不写入存储",
     submitBtn: "开始充值",
     submittingBtn: "正在提交订阅...",
     queryBtn: "查询状态",
@@ -135,20 +215,20 @@ const i18n = {
     shopLink: "购买卡密",
   },
   en: {
-    brand: "GPT Activation Console",
+    brand: "AI Activation Console",
     connected: "Service Online",
     disconnected: "Pending Setup",
     sectionTag: "ACTIVATION",
     startTitle: "Start Recharge",
     selectPlan: "Select Plan",
-    selectPlanSub: "Choose the plan matching your CDK.",
+    selectPlanSub: "Paste your CDK to auto-detect the matching plan, or select manually.",
     cdkLabel: "License Key / CDK",
     cdkRequired: "Required",
     cdkPlaceholder: "Enter your full CDK license code",
     sessionLabel: "Session Payload / JSON",
     getSession: "Get Session",
     sessionPlaceholder: "Paste complete ChatGPT Session JSON containing accessToken...",
-    sessionEmptyHint: "Target account email will be previewed locally (never persisted)",
+    sessionEmptyHint: "Credentials are used in memory only and never persisted",
     submitBtn: "Start Recharge",
     submittingBtn: "Submitting...",
     queryBtn: "Check Status",
@@ -168,14 +248,18 @@ function RedeemConsoleInner() {
 
   const [connected, setConnected] = useState(false);
   const [plans, setPlans] = useState<RedeemPlan[]>([]);
+  const [selectedService, setSelectedService] = useState<string>("");
   const [selectedProductId, setSelectedProductId] = useState<number>(0);
   const [cdkCode, setCdkCode] = useState(searchParams.get("cdk") || "");
+  const [cdkInfo, setCdkInfo] = useState<CDKCheckInfo | null>(null);
+  const [checkingCdk, setCheckingCdk] = useState(false);
   const [sessionText, setSessionText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [solvingNativeCaptcha, setSolvingNativeCaptcha] = useState(false);
 
-  // Active order & ephemeral captcha state (NEVER persisted to localStorage!)
+  // Active order & ephemeral redeem token (NEVER persisted to localStorage!)
   const [statusData, setStatusData] = useState<RedeemStatusResponse | null>(null);
+  const [redeemToken, setRedeemToken] = useState<string>("");
   const [polling, setPolling] = useState(false);
   const seenCaptchaIdsRef = useRef<Set<string>>(new Set());
 
@@ -192,17 +276,74 @@ function RedeemConsoleInner() {
     apiRequest<{ connected: boolean; plans: RedeemPlan[] }>("/api/v1/redeem/meta")
       .then((res) => {
         setConnected(res.connected);
-        setPlans(res.plans || []);
-        if (res.plans?.length) {
-          setSelectedProductId(res.plans[0].product_id);
+        const list = res.plans || [];
+        setPlans(list);
+        if (list.length) {
+          setSelectedProductId((prev) => prev || list[0].product_id);
+          setSelectedService((prev) => prev || normalizeServiceFamily(list[0].service_code));
         }
       })
       .catch(() => setConnected(false));
   }, []);
 
+  const serviceFamilies = useMemo(() => {
+    const order: string[] = [];
+    const seen = new Set<string>();
+    for (const p of plans) {
+      const fam = normalizeServiceFamily(p.service_code);
+      if (!seen.has(fam)) {
+        seen.add(fam);
+        order.push(fam);
+      }
+    }
+    return order;
+  }, [plans]);
+
+  const visiblePlans = useMemo(() => {
+    if (!selectedService || serviceFamilies.length <= 1) return plans;
+    return plans.filter((p) => normalizeServiceFamily(p.service_code) === selectedService);
+  }, [plans, selectedService, serviceFamilies.length]);
+
+  // Debounced CDK auto-detect to pre-select matching product tier & service family
+  useEffect(() => {
+    const code = cdkCode.trim();
+    if (code.length < 10) {
+      setCdkInfo(null);
+      setCheckingCdk(false);
+      return;
+    }
+    let cancelled = false;
+    setCheckingCdk(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiRequest<CDKCheckInfo>(
+          `/api/v1/redeem/check-cdk?code=${encodeURIComponent(code)}`
+        );
+        if (cancelled) return;
+        setCdkInfo(res);
+        if (res.product_id && plans.length > 0) {
+          const matched = plans.find((p) => p.product_id === res.product_id);
+          if (matched) {
+            setSelectedProductId(matched.product_id);
+            setSelectedService(normalizeServiceFamily(matched.service_code));
+          }
+        }
+      } catch {
+        if (!cancelled) setCdkInfo(null);
+      } finally {
+        if (!cancelled) setCheckingCdk(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [cdkCode, plans]);
+
   const selectedPlan = useMemo(
-    () => plans.find((p) => p.product_id === selectedProductId) || plans[0],
-    [plans, selectedProductId]
+    () => plans.find((p) => p.product_id === selectedProductId) || visiblePlans[0] || plans[0],
+    [plans, visiblePlans, selectedProductId]
   );
 
   const credMeta = useMemo(
@@ -258,7 +399,10 @@ function RedeemConsoleInner() {
     const timer = window.setTimeout(async () => {
       try {
         const next = await apiRequest<RedeemStatusResponse>(
-          `/api/v1/redeem/orders/${encodeURIComponent(order.client_order_no)}`
+          `/api/v1/redeem/orders/${encodeURIComponent(order.client_order_no)}`,
+          {
+            headers: redeemToken ? { "X-Redeem-Token": redeemToken } : undefined,
+          }
         );
         setStatusData(next);
 
@@ -280,7 +424,7 @@ function RedeemConsoleInner() {
     }, delayMs);
 
     return () => window.clearTimeout(timer);
-  }, [statusData]);
+  }, [statusData, redeemToken]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -321,6 +465,9 @@ function RedeemConsoleInner() {
         }),
       });
       setStatusData(res);
+      if (res.redeem_token) {
+        setRedeemToken(res.redeem_token);
+      }
       setSessionText("");
       if (res.order.status === "failed") {
         toast.error(res.order.error_message || "提交被拒绝");
@@ -351,6 +498,9 @@ function RedeemConsoleInner() {
         body: JSON.stringify(body),
       });
       setStatusData(res);
+      if (res.redeem_token) {
+        setRedeemToken(res.redeem_token);
+      }
       setLookupOpen(false);
       toast.success("已加载最新订单状态");
     } catch (err) {
@@ -373,13 +523,16 @@ function RedeemConsoleInner() {
     setSolvingNativeCaptcha(true);
     let expiryTimer: number | undefined;
     try {
+      const authHeaders = redeemToken ? { "X-Redeem-Token": redeemToken } : undefined;
       const params = await apiRequest<{
         paymentIntentId: string;
         publishableKey: string;
         clientSecret: string;
         last4: string;
         expiresAt: number;
-      }>(`/api/v1/redeem/orders/${encodeURIComponent(clientOrderNo)}/captcha-params`);
+      }>(`/api/v1/redeem/orders/${encodeURIComponent(clientOrderNo)}/captcha-params`, {
+        headers: authHeaders,
+      });
 
       const remainingMs = params.expiresAt - Date.now();
       if (remainingMs <= 3000) {
@@ -434,6 +587,7 @@ function RedeemConsoleInner() {
         expired: boolean;
       }>(`/api/v1/redeem/orders/${encodeURIComponent(clientOrderNo)}/captcha-complete`, {
         method: "POST",
+        headers: authHeaders,
       });
 
       if (comp.granted) {
@@ -445,7 +599,8 @@ function RedeemConsoleInner() {
       }
       // Refresh latest status immediately
       const next = await apiRequest<RedeemStatusResponse>(
-        `/api/v1/redeem/orders/${encodeURIComponent(clientOrderNo)}`
+        `/api/v1/redeem/orders/${encodeURIComponent(clientOrderNo)}`,
+        { headers: authHeaders }
       );
       setStatusData(next);
     } catch (err) {
@@ -458,7 +613,7 @@ function RedeemConsoleInner() {
 
   const activeOrder = statusData?.order;
   const activeZovoNativeCaptcha =
-    activeOrder?.upstream_provider === "zovocard" &&
+    activeOrder?.captcha_kind === "stripe_3ds" &&
     (activeOrder?.status === "awaiting_captcha" || activeOrder?.stage === "native_captcha");
   const activeCaptcha =
     activeOrder?.stage === "awaiting_captcha" && statusData?.captcha?.status === "pending"
@@ -558,14 +713,39 @@ function RedeemConsoleInner() {
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-5">
-                {/* Plan Selector Grid */}
+                {/* Plan Selector Grid (grouped by service family when multiple services exist) */}
                 <div className="space-y-2.5">
                   <div>
                     <label className="text-xs font-semibold text-zinc-100">{t.selectPlan}</label>
                     <p className="text-xs text-zinc-400 mt-0.5">{t.selectPlanSub}</p>
                   </div>
+                  {serviceFamilies.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                      {serviceFamilies.map((fam) => {
+                        const isFamActive = fam === (selectedService || serviceFamilies[0]);
+                        return (
+                          <button
+                            key={fam}
+                            type="button"
+                            onClick={() => {
+                              setSelectedService(fam);
+                              const firstInFam = plans.find((p) => normalizeServiceFamily(p.service_code) === fam);
+                              if (firstInFam) setSelectedProductId(firstInFam.product_id);
+                            }}
+                            className={`px-3 py-1 rounded-full text-xs border transition-colors cursor-pointer ${
+                              isFamActive
+                                ? "border-amber-400/70 bg-amber-500/20 text-amber-200 font-semibold"
+                                : "border-white/10 bg-[#1a1714] text-zinc-400 hover:border-amber-500/35 hover:text-zinc-200"
+                            }`}
+                          >
+                            {SERVICE_FAMILY_LABELS[fam] || fam.toUpperCase()}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {plans.map((p) => {
+                    {visiblePlans.map((p) => {
                       const isSelected = p.product_id === selectedPlan?.product_id;
                       return (
                         <motion.button
@@ -573,7 +753,7 @@ function RedeemConsoleInner() {
                           type="button"
                           whileTap={{ scale: 0.97 }}
                           onClick={() => setSelectedProductId(p.product_id)}
-                          className={`relative h-[58px] rounded-xl border px-3 flex items-center justify-center font-bold text-lg tracking-tight transition-colors cursor-pointer overflow-hidden ${
+                          className={`relative min-h-[58px] rounded-xl border px-3 py-2 flex flex-col items-center justify-center font-bold text-base tracking-tight transition-colors cursor-pointer overflow-hidden ${
                             isSelected
                               ? "border-amber-400/80 text-[#ffe4c2]"
                               : "bg-[#1a1714] border-white/10 text-zinc-300 hover:border-amber-500/40 hover:text-amber-100"
@@ -586,7 +766,12 @@ function RedeemConsoleInner() {
                               className="absolute inset-0 bg-gradient-to-b from-amber-500/24 to-amber-600/10 shadow-[inset_0_0_24px_rgba(245,166,91,0.2)]"
                             />
                           )}
-                          <span className="relative z-10">{p.plan_badge}</span>
+                          <span className="relative z-10 truncate max-w-full">{p.plan_badge}</span>
+                          {serviceFamilies.length > 1 && (
+                            <span className="relative z-10 text-[10px] font-normal text-zinc-400 truncate max-w-full">
+                              {SERVICE_FAMILY_LABELS[normalizeServiceFamily(p.service_code)] || p.service_code}
+                            </span>
+                          )}
                           <span
                             className={`absolute top-2 right-2 z-10 size-4 rounded-full border flex items-center justify-center transition-colors ${
                               isSelected
@@ -604,9 +789,29 @@ function RedeemConsoleInner() {
 
                 {/* CDK Input */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-zinc-100">{t.cdkLabel}</label>
-                    <span className="text-[11px] font-medium text-amber-400/90">{t.cdkRequired}</span>
+                    {checkingCdk ? (
+                      <span className="text-[11px] text-zinc-400 inline-flex items-center gap-1">
+                        <Loader2 className="size-3 animate-spin" />
+                        识别卡密中...
+                      </span>
+                    ) : cdkInfo?.valid ? (
+                      <span className="text-[11px] font-medium text-emerald-400 inline-flex items-center gap-1">
+                        <CheckCircle2 className="size-3" />
+                        已自动匹配：{cdkInfo.title || cdkInfo.plan_badge}
+                      </span>
+                    ) : cdkInfo?.status === "used" ? (
+                      <span className="text-[11px] text-amber-300">该卡密已核销，可点「查询状态」回查</span>
+                    ) : cdkInfo?.status === "locked" ? (
+                      <span className="text-[11px] text-amber-300">该卡密处理中，可点「查询状态」跟踪</span>
+                    ) : cdkInfo?.status === "void" ? (
+                      <span className="text-[11px] text-red-400">该卡密已作废</span>
+                    ) : cdkInfo?.status === "not_found" ? (
+                      <span className="text-[11px] text-zinc-400">未匹配到该卡密，请检查是否完整</span>
+                    ) : (
+                      <span className="text-[11px] font-medium text-amber-400/90">{t.cdkRequired}</span>
+                    )}
                   </div>
                   <div className="relative">
                     <KeyRound className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3.5" />
@@ -824,7 +1029,7 @@ function RedeemConsoleInner() {
                 {activeOrder.status === "succeeded" && (
                   <div className="rounded-lg bg-emerald-500/12 border border-emerald-500/30 p-3 text-xs text-emerald-300 flex items-center gap-2">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    订阅已成功到账！请刷新 ChatGPT 页面查看最新会员状态。
+                    {getCredentialMeta(activeOrder.service_code).successHint}
                   </div>
                 )}
 
@@ -843,9 +1048,14 @@ function RedeemConsoleInner() {
             {/* Step-by-step Guide */}
             <div className="rounded-2xl bg-[#13110f]/95 border border-white/10 p-5 space-y-3.5">
               <div>
-                <div className="flex items-center gap-2 text-sm font-semibold text-amber-100">
-                  <BookOpen className="h-4 w-4 text-amber-400" />
-                  {t.guideTitle}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-amber-100">
+                    <BookOpen className="h-4 w-4 text-amber-400" />
+                    {t.guideTitle}
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                    {credMeta.serviceName}
+                  </span>
                 </div>
                 <p className="text-xs text-zinc-400 mt-0.5">{t.guideSub}</p>
               </div>
@@ -856,9 +1066,9 @@ function RedeemConsoleInner() {
                     01
                   </span>
                   <div>
-                    <div className="font-semibold text-zinc-100">登录目标账号</div>
+                    <div className="font-semibold text-zinc-100">准备目标账号</div>
                     <p className="text-zinc-400 mt-0.5 leading-relaxed">
-                      在当前浏览器登录需要充值的 ChatGPT 账号。
+                      {credMeta.step1}
                     </p>
                   </div>
                 </div>
@@ -868,30 +1078,28 @@ function RedeemConsoleInner() {
                     02
                   </span>
                   <div>
-                    <div className="font-semibold text-zinc-100">获取 Session</div>
+                    <div className="font-semibold text-zinc-100">获取登录凭据</div>
                     <p className="text-zinc-400 mt-0.5 leading-relaxed">
-                      可使用一键导出助手（支持四端），或直接打开接口页全选复制 JSON：
+                      {credMeta.step2}
                     </p>
-                    <div className="flex flex-col gap-1 mt-1">
-                      <a
-                        href="https://session.thpvip.com"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-300 hover:underline font-mono text-[11px]"
-                      >
-                        session.thpvip.com（一键导出助手）
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                      <a
-                        href="https://chatgpt.com/api/auth/session"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-amber-300 hover:underline font-mono text-[11px]"
-                      >
-                        chatgpt.com/api/auth/session
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
+                    {credMeta.step2Links && credMeta.step2Links.length > 0 && (
+                      <div className="flex flex-col gap-1 mt-1">
+                        {credMeta.step2Links.map((lk) => (
+                          <a
+                            key={lk.href}
+                            href={lk.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`inline-flex items-center gap-1 hover:underline font-mono text-[11px] ${
+                              lk.tone === "emerald" ? "text-emerald-300" : "text-amber-300"
+                            }`}
+                          >
+                            {lk.label}
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -902,7 +1110,7 @@ function RedeemConsoleInner() {
                   <div>
                     <div className="font-semibold text-zinc-100">提交并查看进度</div>
                     <p className="text-zinc-400 mt-0.5 leading-relaxed">
-                      选好档位、填入卡密与 Session 点击充值；若弹出人机验证，点击按钮在新窗口完成即可。
+                      粘贴卡密自动匹配档位，填入凭据点击充值；如弹出人机验证，按页面提示完成即可。
                     </p>
                   </div>
                 </div>

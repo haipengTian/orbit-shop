@@ -615,17 +615,25 @@ func (s *RedeemService) CompleteZovoCaptcha(ctx context.Context, clientOrderNo s
 	return res, nil
 }
 
-// HandleZovoWebhook verifies X-Signature, deduplicates the event, records audit/3DS alerts, and reconciles direct orders.
+// HandleZovoWebhook verifies X-Signature (supporting comma-separated dual secrets for key-level + general webhook),
+// deduplicates the event, records audit/3DS alerts, and reconciles direct orders.
 func (s *RedeemService) HandleZovoWebhook(ctx context.Context, rawBody []byte, signature string) error {
 	if s.zovo == nil {
 		return zovocard.ErrNotConfigured
 	}
 	cfg := s.zovo.Config()
-	secret := cfg.EffectiveWebhookSecret()
-	if secret == "" {
+	secretRaw := strings.TrimSpace(cfg.EffectiveWebhookSecret())
+	if secretRaw == "" {
 		return errors.New("ZovoCard Webhook Secret 未配置")
 	}
-	if !zovocard.VerifyWebhookSignature(secret, rawBody, signature) {
+	sigValid := false
+	for _, sec := range strings.Split(secretRaw, ",") {
+		if zovocard.VerifyWebhookSignature(strings.TrimSpace(sec), rawBody, signature) {
+			sigValid = true
+			break
+		}
+	}
+	if !sigValid {
 		return errors.New("Webhook 签名校验失败")
 	}
 
@@ -822,4 +830,48 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// PurgeSensitiveEphemeralData clears short-lived 3DS OTP codes (>10 min old) and expired admin sessions.
+func (s *RedeemService) PurgeSensitiveEphemeralData(ctx context.Context) {
+	cutoffOTP := time.Now().UTC().Add(-10 * time.Minute)
+	_ = s.db.WithContext(ctx).Model(&model.WebhookEventLog{}).
+		Where("otp != '' AND created_at < ?", cutoffOTP).
+		Update("otp", "").Error
+	_ = s.db.WithContext(ctx).Where("expires_at < ?", time.Now().UTC()).Delete(&model.AdminSession{}).Error
+}
+
+type CDKCheckResult struct {
+	Valid       bool   `json:"valid"`
+	Status      string `json:"status"`
+	ProductID   uint   `json:"product_id,omitempty"`
+	Title       string `json:"title,omitempty"`
+	ServiceCode string `json:"service_code,omitempty"`
+	PlanType    string `json:"plan_type,omitempty"`
+	PlanBadge   string `json:"plan_badge,omitempty"`
+}
+
+// CheckCDKInfo lets /redeem auto-select the matching product tier when a customer pastes a CDK.
+func (s *RedeemService) CheckCDKInfo(ctx context.Context, rawCode string) (*CDKCheckResult, error) {
+	code := strings.ToUpper(strings.TrimSpace(rawCode))
+	if len(code) < 8 || len(code) > 64 {
+		return &CDKCheckResult{Valid: false, Status: "invalid"}, nil
+	}
+	var cdk model.CDKCode
+	if err := s.db.WithContext(ctx).Where("code = ?", code).First(&cdk).Error; err != nil {
+		return &CDKCheckResult{Valid: false, Status: "not_found"}, nil
+	}
+	var prod model.Product
+	if err := s.db.WithContext(ctx).First(&prod, cdk.ProductID).Error; err != nil {
+		return &CDKCheckResult{Valid: false, Status: cdk.Status}, nil
+	}
+	return &CDKCheckResult{
+		Valid:       cdk.Status == "available",
+		Status:      cdk.Status,
+		ProductID:   prod.ID,
+		Title:       prod.Title,
+		ServiceCode: prod.ServiceCode,
+		PlanType:    prod.PlanType,
+		PlanBadge:   prod.PlanBadge,
+	}, nil
 }

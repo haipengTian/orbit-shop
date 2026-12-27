@@ -22,16 +22,25 @@ import (
 )
 
 type AdminHandler struct {
-	db     *gorm.DB
-	cfg    *config.Config
-	orbit  *orbitcard.Client
-	zovo   *zovocard.Client
-	shop   *service.ShopService
-	redeem *service.RedeemService
+	db           *gorm.DB
+	cfg          *config.Config
+	orbit        *orbitcard.Client
+	zovo         *zovocard.Client
+	shop         *service.ShopService
+	redeem       *service.RedeemService
+	loginLockout *LoginLockout
 }
 
 func NewAdminHandler(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client, shop *service.ShopService, redeem *service.RedeemService) *AdminHandler {
-	return &AdminHandler{db: db, cfg: cfg, orbit: orbit, zovo: zovo, shop: shop, redeem: redeem}
+	return &AdminHandler{
+		db:           db,
+		cfg:          cfg,
+		orbit:        orbit,
+		zovo:         zovo,
+		shop:         shop,
+		redeem:       redeem,
+		loginLockout: NewLoginLockout(),
+	}
 }
 
 // --- Auth ---
@@ -45,15 +54,23 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "请输入用户名和密码")
 		return
 	}
+	uname := strings.TrimSpace(req.Username)
+	if locked, remain := h.loginLockout.IsLocked(uname); locked {
+		errJSON(c, http.StatusTooManyRequests, fmt.Sprintf("连续登录失败过多，请 %d 分钟后重试", int(remain.Minutes())+1))
+		return
+	}
 	var user model.AdminUser
-	if err := h.db.Where("username = ? AND disabled = ?", strings.TrimSpace(req.Username), false).First(&user).Error; err != nil {
+	if err := h.db.Where("username = ? AND disabled = ?", uname, false).First(&user).Error; err != nil {
+		h.loginLockout.RecordFailure(uname)
 		errJSON(c, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
 	if !crypto.VerifyPassword(user.PasswordHash, req.Password) {
+		h.loginLockout.RecordFailure(uname)
 		errJSON(c, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
+	h.loginLockout.Reset(uname)
 
 	rawToken, err := crypto.GenerateRandomToken(32)
 	if err != nil {
@@ -111,6 +128,12 @@ func (h *AdminHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 	_ = h.db.Model(u).Update("password_hash", hash).Error
+	// Revoke all other admin sessions on password change
+	if curTok, err := c.Cookie(AdminCookieName); err == nil && curTok != "" {
+		_ = h.db.Where("admin_id = ? AND token_hash != ?", u.ID, hashSessionToken(curTok)).Delete(&model.AdminSession{}).Error
+	} else {
+		_ = h.db.Where("admin_id = ?", u.ID).Delete(&model.AdminSession{}).Error
+	}
 	writeAuditLog(h.db, c, "admin.change_password", "admin_user", strconv.Itoa(int(u.ID)), nil)
 	okJSON(c, gin.H{"updated": true})
 }
@@ -656,6 +679,27 @@ func (h *AdminHandler) DeleteProduct(c *gin.Context) {
 	}
 	writeAuditLog(h.db, c, "product.delete", "product", c.Param("id"), gin.H{"title": prod.Title})
 	okJSON(c, gin.H{"deleted": true})
+}
+
+func (h *AdminHandler) ToggleProductEnabled(c *gin.Context) {
+	id, _ := strconv.Atoi(c.Param("id"))
+	if id <= 0 {
+		errJSON(c, http.StatusBadRequest, "无效商品 ID")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errJSON(c, http.StatusBadRequest, "参数无效")
+		return
+	}
+	if err := h.db.Model(&model.Product{}).Where("id = ?", id).Update("enabled", req.Enabled).Error; err != nil {
+		errJSON(c, http.StatusInternalServerError, "更新上架状态失败")
+		return
+	}
+	writeAuditLog(h.db, c, "product.toggle_enabled", "product", c.Param("id"), gin.H{"enabled": req.Enabled})
+	okJSON(c, gin.H{"enabled": req.Enabled})
 }
 
 // --- CDK Management ---

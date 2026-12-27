@@ -19,7 +19,9 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"})
 	r.Use(gin.Recovery())
+	r.Use(SecurityHeadersMiddleware(cfg.CookieSecure))
 	r.Use(CORSMiddleware(cfg.CORSAllowedOrigins))
 
 	// Limit request body size to 512 KiB (supports Gemini Google Cookie JSON up to 256 KiB)
@@ -29,7 +31,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 	})
 
 	shopH := NewShopHandler(shopSvc, payMgr)
-	redeemH := NewRedeemHandler(db, redeemSvc, orbit, zovo)
+	redeemH := NewRedeemHandler(db, cfg, redeemSvc, orbit, zovo)
 	adminH := NewAdminHandler(db, cfg, orbit, zovo, shopSvc, redeemSvc)
 	zovoH := NewZovoHandler(db, cfg, zovo, redeemSvc)
 
@@ -68,6 +70,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 		redeem.Use(NoStoreMiddleware())
 		{
 			redeem.GET("/meta", redeemH.GetMeta)
+			redeem.GET("/check-cdk", redeemLimiter.Middleware("redeem_check"), redeemH.CheckCDK)
 			redeem.POST("/submit", redeemLimiter.Middleware("redeem_submit"), redeemH.Submit)
 			redeem.GET("/orders/:orderNo", redeemH.GetOrderStatus)
 			redeem.GET("/orders/:orderNo/captcha-params", redeemH.GetCaptchaParams)
@@ -148,6 +151,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			admin.GET("/products", adminH.ListProducts)
 			admin.POST("/products", adminH.UpsertProduct)
 			admin.PUT("/products/:id", adminH.UpsertProduct)
+			admin.PATCH("/products/:id/enabled", adminH.ToggleProductEnabled)
 			admin.DELETE("/products/:id", adminH.DeleteProduct)
 
 			admin.GET("/cdks", adminH.ListCDKs)

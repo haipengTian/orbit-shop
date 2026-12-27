@@ -3,10 +3,13 @@ package handler
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"orbit-shop/backend/internal/config"
+	"orbit-shop/backend/internal/crypto"
 	"orbit-shop/backend/internal/model"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/service"
@@ -15,13 +18,97 @@ import (
 
 type RedeemHandler struct {
 	db     *gorm.DB
+	cfg    *config.Config
 	redeem *service.RedeemService
 	orbit  *orbitcard.Client
 	zovo   *zovocard.Client
 }
 
-func NewRedeemHandler(db *gorm.DB, redeem *service.RedeemService, orbit *orbitcard.Client, zovo *zovocard.Client) *RedeemHandler {
-	return &RedeemHandler{db: db, redeem: redeem, orbit: orbit, zovo: zovo}
+func NewRedeemHandler(db *gorm.DB, cfg *config.Config, redeem *service.RedeemService, orbit *orbitcard.Client, zovo *zovocard.Client) *RedeemHandler {
+	return &RedeemHandler{db: db, cfg: cfg, redeem: redeem, orbit: orbit, zovo: zovo}
+}
+
+// PublicRedemptionOrder strips internal card IDs, fees, recharge amounts, and upstream provider names from guest responses.
+type PublicRedemptionOrder struct {
+	ClientOrderNo         string     `json:"client_order_no"`
+	ProductID             uint       `json:"product_id"`
+	ProductTitle          string     `json:"product_title"`
+	ServiceCode           string     `json:"service_code"`
+	PlanType              string     `json:"plan_type"`
+	PaymentRegion         string     `json:"payment_region"`
+	TargetEmail           string     `json:"target_email"`
+	Status                string     `json:"status"`
+	Stage                 string     `json:"stage"`
+	SubscriptionSucceeded *bool      `json:"subscription_succeeded"`
+	SubscriptionCancelled *bool      `json:"subscription_cancelled"`
+	CaptchaKind           string     `json:"captcha_kind,omitempty"`
+	CaptchaExpiresAt      *time.Time `json:"captcha_expires_at,omitempty"`
+	ErrorCode             string     `json:"error_code,omitempty"`
+	ErrorMessage          string     `json:"error_message,omitempty"`
+	CompletedAt           *time.Time `json:"completed_at,omitempty"`
+	CreatedAt             time.Time  `json:"created_at"`
+}
+
+type PublicRedeemStatusDTO struct {
+	Order       *PublicRedemptionOrder         `json:"order"`
+	Captcha     *orbitcard.SubscriptionCaptcha `json:"captcha,omitempty"`
+	RetryIn     int                            `json:"retry_in_seconds,omitempty"`
+	RedeemToken string                         `json:"redeem_token,omitempty"`
+}
+
+func maskEmail(email string) string {
+	email = strings.TrimSpace(email)
+	at := strings.Index(email, "@")
+	if at <= 0 {
+		return email
+	}
+	local := email[:at]
+	domain := email[at:]
+	if len(local) <= 2 {
+		return local[:1] + "***" + domain
+	}
+	return local[:2] + "***" + local[len(local)-1:] + domain
+}
+
+func (h *RedeemHandler) toPublicDTO(dto *service.RedeemStatusDTO, includeToken bool) *PublicRedeemStatusDTO {
+	if dto == nil || dto.Order == nil {
+		return &PublicRedeemStatusDTO{}
+	}
+	o := dto.Order
+	pub := &PublicRedeemStatusDTO{
+		Order: &PublicRedemptionOrder{
+			ClientOrderNo:         o.ClientOrderNo,
+			ProductID:             o.ProductID,
+			ProductTitle:          o.ProductTitle,
+			ServiceCode:           o.ServiceCode,
+			PlanType:              o.PlanType,
+			PaymentRegion:         o.PaymentRegion,
+			TargetEmail:           maskEmail(o.TargetEmail),
+			Status:                o.Status,
+			Stage:                 o.Stage,
+			SubscriptionSucceeded: o.SubscriptionSucceeded,
+			SubscriptionCancelled: o.SubscriptionCancelled,
+			CaptchaKind:           o.CaptchaKind,
+			CaptchaExpiresAt:      o.CaptchaExpiresAt,
+			ErrorCode:             o.ErrorCode,
+			ErrorMessage:          o.ErrorMessage,
+			CompletedAt:           o.CompletedAt,
+			CreatedAt:             o.CreatedAt,
+		},
+		Captcha: dto.Captcha,
+		RetryIn: dto.RetryIn,
+	}
+	if includeToken {
+		pub.RedeemToken = crypto.SignRedeemAccessToken(h.cfg.MasterKey, o.ClientOrderNo)
+	}
+	return pub
+}
+
+func (h *RedeemHandler) extractRedeemToken(c *gin.Context) string {
+	if t := strings.TrimSpace(c.GetHeader("X-Redeem-Token")); t != "" {
+		return t
+	}
+	return strings.TrimSpace(c.Query("token"))
 }
 
 func (h *RedeemHandler) GetMeta(c *gin.Context) {
@@ -33,11 +120,9 @@ func (h *RedeemHandler) GetMeta(c *gin.Context) {
 		ProductID         uint   `json:"product_id"`
 		Title             string `json:"title"`
 		PlanBadge         string `json:"plan_badge"`
-		UpstreamProvider  string `json:"upstream_provider"`
 		ServiceCode       string `json:"service_code"`
 		PlanType          string `json:"plan_type"`
 		PaymentRegion     string `json:"payment_region"`
-		PaymentCurrency   string `json:"payment_currency"`
 		SeatConfiguration string `json:"seat_configuration"`
 	}
 	plans := make([]redeemPlan, 0, len(products))
@@ -46,35 +131,37 @@ func (h *RedeemHandler) GetMeta(c *gin.Context) {
 		if badge == "" {
 			badge = p.PlanType
 		}
-		prov := p.UpstreamProvider
-		if prov == "" {
-			prov = "orbitcard"
-		}
 		plans = append(plans, redeemPlan{
 			ProductID:         p.ID,
 			Title:             p.Title,
 			PlanBadge:         badge,
-			UpstreamProvider:  prov,
 			ServiceCode:       p.ServiceCode,
 			PlanType:          p.PlanType,
 			PaymentRegion:     p.PaymentRegion,
-			PaymentCurrency:   p.PaymentCurrency,
 			SeatConfiguration: p.SeatConfiguration,
 		})
 	}
 
 	okJSON(c, gin.H{
-		"connected":        h.orbit.IsConfigured() || (h.zovo != nil && h.zovo.IsConfigured()),
-		"orbit_configured": h.orbit.IsConfigured(),
-		"zovo_configured":  h.zovo != nil && h.zovo.IsConfigured(),
-		"plans":            plans,
+		"connected": h.orbit.IsConfigured() || (h.zovo != nil && h.zovo.IsConfigured()),
+		"plans":     plans,
 	})
+}
+
+func (h *RedeemHandler) CheckCDK(c *gin.Context) {
+	code := strings.TrimSpace(c.Query("code"))
+	res, err := h.redeem.CheckCDKInfo(c.Request.Context(), code)
+	if err != nil {
+		errJSON(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	okJSON(c, res)
 }
 
 func (h *RedeemHandler) Submit(c *gin.Context) {
 	var in service.SubmitRedeemInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		errJSON(c, http.StatusBadRequest, "提交参数格式错误，请确认 Session 为有效 JSON")
+		errJSON(c, http.StatusBadRequest, "提交参数格式错误，请确认凭据格式正确")
 		return
 	}
 	dto, err := h.redeem.SubmitRedemption(c.Request.Context(), in, c.ClientIP())
@@ -82,7 +169,7 @@ func (h *RedeemHandler) Submit(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	okJSON(c, dto)
+	okJSON(c, h.toPublicDTO(dto, true))
 }
 
 func (h *RedeemHandler) GetOrderStatus(c *gin.Context) {
@@ -91,12 +178,16 @@ func (h *RedeemHandler) GetOrderStatus(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "缺少订单号")
 		return
 	}
+	if !crypto.VerifyRedeemAccessToken(h.cfg.MasterKey, orderNo, h.extractRedeemToken(c)) {
+		errJSON(c, http.StatusForbidden, "查询凭证无效或缺失，请通过「查询状态」重新核验")
+		return
+	}
 	dto, err := h.redeem.PollRedemption(c.Request.Context(), orderNo)
 	if err != nil {
 		errJSON(c, http.StatusNotFound, err.Error())
 		return
 	}
-	okJSON(c, dto)
+	okJSON(c, h.toPublicDTO(dto, false))
 }
 
 func (h *RedeemHandler) Lookup(c *gin.Context) {
@@ -108,22 +199,22 @@ func (h *RedeemHandler) Lookup(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "查询参数错误")
 		return
 	}
-	if strings.TrimSpace(req.OrderNo) != "" {
-		dto, err := h.redeem.PollRedemption(c.Request.Context(), req.OrderNo)
-		if err != nil {
-			errJSON(c, http.StatusNotFound, err.Error())
-			return
-		}
-		okJSON(c, dto)
-		return
-	}
 	if strings.TrimSpace(req.CDKCode) != "" {
 		dto, err := h.redeem.LookupByCDK(c.Request.Context(), req.CDKCode)
 		if err != nil {
 			errJSON(c, http.StatusNotFound, err.Error())
 			return
 		}
-		okJSON(c, dto)
+		okJSON(c, h.toPublicDTO(dto, true))
+		return
+	}
+	if strings.TrimSpace(req.OrderNo) != "" {
+		dto, err := h.redeem.PollRedemption(c.Request.Context(), req.OrderNo)
+		if err != nil {
+			errJSON(c, http.StatusNotFound, err.Error())
+			return
+		}
+		okJSON(c, h.toPublicDTO(dto, true))
 		return
 	}
 	errJSON(c, http.StatusBadRequest, "请输入订单号或卡密进行查询")
@@ -133,6 +224,10 @@ func (h *RedeemHandler) GetCaptchaParams(c *gin.Context) {
 	orderNo := strings.TrimSpace(c.Param("orderNo"))
 	if orderNo == "" {
 		errJSON(c, http.StatusBadRequest, "缺少订单号")
+		return
+	}
+	if !crypto.VerifyRedeemAccessToken(h.cfg.MasterKey, orderNo, h.extractRedeemToken(c)) {
+		errJSON(c, http.StatusForbidden, "验证凭证无效或已失效")
 		return
 	}
 	params, err := h.redeem.GetZovoCaptchaParams(c.Request.Context(), orderNo)
@@ -147,6 +242,10 @@ func (h *RedeemHandler) CompleteCaptcha(c *gin.Context) {
 	orderNo := strings.TrimSpace(c.Param("orderNo"))
 	if orderNo == "" {
 		errJSON(c, http.StatusBadRequest, "缺少订单号")
+		return
+	}
+	if !crypto.VerifyRedeemAccessToken(h.cfg.MasterKey, orderNo, h.extractRedeemToken(c)) {
+		errJSON(c, http.StatusForbidden, "验证凭证无效或已失效")
 		return
 	}
 	res, err := h.redeem.CompleteZovoCaptcha(c.Request.Context(), orderNo)

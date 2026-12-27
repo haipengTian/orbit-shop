@@ -22,7 +22,7 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
-import { apiRequest, Product, ShopOrder } from "@/lib/api";
+import { apiRequest, Product, ProxyOrderItem, ShopOrder } from "@/lib/api";
 import {
   StorefrontFooter,
   StorefrontHeader,
@@ -110,6 +110,19 @@ function ProductDetailInner() {
   const [submitting, setSubmitting] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<CreatedOrderResp | null>(null);
   const [deliveredCDKs, setDeliveredCDKs] = useState<string[]>([]);
+  const [deliveredProxies, setDeliveredProxies] = useState<ProxyOrderItem[]>([]);
+
+  useEffect(() => {
+    try {
+      const savedEmail = window.localStorage.getItem("guapi_last_email");
+      if (savedEmail && !buyerEmail) {
+        setBuyerEmail(savedEmail);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const loadProduct = useCallback(async () => {
     if (!slug) return;
@@ -146,6 +159,7 @@ function ProductDetailInner() {
   useEffect(() => {
     setCreatedOrder(null);
     setDeliveredCDKs([]);
+    setDeliveredProxies([]);
     setQuantity(1);
     setCheckoutMode(searchParams.get("buy") === "1");
     loadProduct();
@@ -191,9 +205,29 @@ function ProductDetailInner() {
         }),
       });
       setCreatedOrder(res);
+      try {
+        window.localStorage.setItem("guapi_last_email", trimmedEmail);
+        const raw = window.localStorage.getItem("guapi_recent_orders");
+        const list = raw ? (JSON.parse(raw) as { orderNo: string; email: string; title: string }[]) : [];
+        const nextList = [
+          { orderNo: res.order.order_no, email: trimmedEmail, title: product.title },
+          ...list.filter((item) => item.orderNo !== res.order.order_no),
+        ].slice(0, 6);
+        window.localStorage.setItem("guapi_recent_orders", JSON.stringify(nextList));
+      } catch {
+        // ignore storage errors
+      }
       toast.success(`订单 ${res.order.order_no} 创建成功`);
       if (res.payment.mode === "redirect" && res.payment.pay_url) {
-        window.open(res.payment.pay_url, "_blank", "noopener,noreferrer");
+        const isMobile = /Android|iPhone|iPad|iPod|MicroMessenger/i.test(navigator.userAgent);
+        if (isMobile) {
+          window.location.href = res.payment.pay_url;
+        } else {
+          const popup = window.open(res.payment.pay_url, "_blank", "noopener,noreferrer");
+          if (!popup) {
+            toast.info("浏览器拦截了弹窗，请点击下方「打开收银台支付」按钮");
+          }
+        }
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "创建订单失败");
@@ -221,7 +255,7 @@ function ProductDetailInner() {
   async function checkPaidStatus(silent = false) {
     if (!createdOrder) return;
     try {
-      const res = await apiRequest<{ orders: { order: ShopOrder; cdks: string[] }[] }>(
+      const res = await apiRequest<{ orders: { order: ShopOrder; cdks: string[]; proxy_items?: ProxyOrderItem[] }[] }>(
         "/api/v1/shop/orders/query",
         {
           method: "POST",
@@ -232,9 +266,14 @@ function ProductDetailInner() {
         }
       );
       const first = res.orders?.[0];
-      if (first?.order.status === "delivered" && first.cdks?.length) {
-        setDeliveredCDKs(first.cdks);
-        toast.success("已收到付款确认，CDK 卡密已自动发放！");
+      if (first?.order.status === "delivered" && (first.cdks?.length || first.proxy_items?.length)) {
+        if (first.cdks?.length) setDeliveredCDKs(first.cdks);
+        if (first.proxy_items?.length) setDeliveredProxies(first.proxy_items);
+        toast.success(
+          first.proxy_items?.length
+            ? "已收到付款确认，静态住宅家宽 IP 已自动交付！"
+            : "已收到付款确认，CDK 卡密已自动发放！"
+        );
         loadProduct();
       } else if (!silent) {
         toast.info("暂未收到付款确认，请完成支付后稍候或再次点击检查");
@@ -247,7 +286,12 @@ function ProductDetailInner() {
   }
 
   useEffect(() => {
-    if (!createdOrder || deliveredCDKs.length > 0 || createdOrder.payment.mode === "mock") {
+    if (
+      !createdOrder ||
+      deliveredCDKs.length > 0 ||
+      deliveredProxies.length > 0 ||
+      createdOrder.payment.mode === "mock"
+    ) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -255,7 +299,7 @@ function ProductDetailInner() {
     }, 3000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [createdOrder, deliveredCDKs.length]);
+  }, [createdOrder, deliveredCDKs.length, deliveredProxies.length]);
 
   const stock = product?.stock ?? 0;
   const outOfStock = stock <= 0 && product?.stock_mode !== "auto_generate";
@@ -412,7 +456,80 @@ function ProductDetailInner() {
 
                     {/* Animated Checkout / Status Area */}
                     <AnimatePresence mode="wait">
-                      {deliveredCDKs.length > 0 ? (
+                      {deliveredProxies.length > 0 ? (
+                        <motion.div
+                          key="delivered-proxy"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -4 }}
+                          transition={{ duration: 0.2 }}
+                          className="rounded-2xl border border-sky-400/30 bg-sky-400/[0.07] p-5 space-y-4"
+                        >
+                          <div className="flex items-center gap-2 text-sky-300 font-semibold text-sm">
+                            <CheckCircle2 className="size-4 shrink-0" />
+                            <span>支付成功，已交付 {deliveredProxies.length} 条静态住宅家宽 IP</span>
+                          </div>
+                          <div className="space-y-3">
+                            {deliveredProxies.map((px) => (
+                              <div
+                                key={px.id}
+                                className="rounded-xl bg-[#070a0e] border border-sky-400/25 p-3.5 space-y-2 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-semibold text-white">
+                                    {px.isp_location_cn || px.isp_location}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-zinc-400">
+                                    到期：{px.expire_time}
+                                  </span>
+                                </div>
+                                {px.direct_ip && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-emerald-400/[0.06] px-3 py-2">
+                                    <div className="min-w-0">
+                                      <div className="text-[10px] text-emerald-300">推荐中转线路 (HTTP/SOCKS5)</div>
+                                      <code className="font-mono text-xs text-emerald-100 break-all select-all">
+                                        {px.direct_ip}
+                                      </code>
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-7 rounded-full px-3 text-[11px] border-white/15 bg-white/[0.04] text-zinc-100 cursor-pointer"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(px.direct_ip);
+                                        toast.success("已复制中转代理");
+                                      }}
+                                    >
+                                      <Copy className="size-3 mr-1" />
+                                      复制中转
+                                    </Button>
+                                  </div>
+                                )}
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2">
+                                  <div className="min-w-0">
+                                    <div className="text-[10px] text-zinc-400">原始代理地址</div>
+                                    <code className="font-mono text-xs text-zinc-200 break-all select-all">
+                                      {px.ip}
+                                    </code>
+                                  </div>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 rounded-full px-3 text-[11px] border-white/15 bg-white/[0.04] text-zinc-100 cursor-pointer"
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(px.ip);
+                                      toast.success("已复制原始代理");
+                                    }}
+                                  >
+                                    <Copy className="size-3 mr-1" />
+                                    复制原始
+                                  </Button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </motion.div>
+                      ) : deliveredCDKs.length > 0 ? (
                         <motion.div
                           key="delivered"
                           initial={{ opacity: 0, y: 6 }}

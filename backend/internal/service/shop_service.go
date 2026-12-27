@@ -36,9 +36,32 @@ func NewShopService(db *gorm.DB, cfg *config.Config, payMgr *payment.Manager, zo
 	return &ShopService{db: db, cfg: cfg, payMgr: payMgr, zovo: zovo}
 }
 
+// PublicProductDTO strictly whitelists customer-facing SKU fields.
+// SECURITY: Never expose cost_cny, upstream_provider, orbit_product_code, card_max_usage, or proxy_plan_key to guests.
 type PublicProductDTO struct {
-	model.Product
-	Stock int64 `json:"stock"`
+	ID               uint   `json:"id"`
+	Slug             string `json:"slug"`
+	Title            string `json:"title"`
+	Subtitle         string `json:"subtitle"`
+	Category         string `json:"category"`
+	BadgeText        string `json:"badge_text"`
+	AccentColor      string `json:"accent_color"`
+	PlanBadge        string `json:"plan_badge"`
+	FulfillmentType  string `json:"fulfillment_type"`
+	ServiceCode      string `json:"service_code"`
+	PlanType         string `json:"plan_type"`
+	PaymentRegion    string `json:"payment_region"`
+	PriceCNY         string `json:"price_cny"`
+	OriginalPriceCNY string `json:"original_price_cny"`
+	StockMode        string `json:"stock_mode"`
+	SoldCount        int64  `json:"sold_count"`
+	DetailMarkdown   string `json:"detail_markdown"`
+	NoticeMarkdown   string `json:"notice_markdown"`
+	SupportMarkdown  string `json:"support_markdown"`
+	ShowInRedeem     bool   `json:"show_in_redeem"`
+	Enabled          bool   `json:"enabled"`
+	SortOrder        int    `json:"sort_order"`
+	Stock            int64  `json:"stock"`
 }
 
 func (s *ShopService) ListPublicProducts(ctx context.Context, category, search string) ([]PublicProductDTO, error) {
@@ -99,7 +122,31 @@ func (s *ShopService) attachStock(ctx context.Context, products []model.Product)
 		if p.StockMode == "auto_generate" || p.FulfillmentType == "proxy_ip" {
 			st = 999
 		}
-		out = append(out, PublicProductDTO{Product: p, Stock: st})
+		out = append(out, PublicProductDTO{
+			ID:               p.ID,
+			Slug:             p.Slug,
+			Title:            p.Title,
+			Subtitle:         p.Subtitle,
+			Category:         p.Category,
+			BadgeText:        p.BadgeText,
+			AccentColor:      p.AccentColor,
+			PlanBadge:        p.PlanBadge,
+			FulfillmentType:  p.FulfillmentType,
+			ServiceCode:      p.ServiceCode,
+			PlanType:         p.PlanType,
+			PaymentRegion:    p.PaymentRegion,
+			PriceCNY:         p.PriceCNY,
+			OriginalPriceCNY: p.OriginalPriceCNY,
+			StockMode:        p.StockMode,
+			SoldCount:        p.SoldCount,
+			DetailMarkdown:   p.DetailMarkdown,
+			NoticeMarkdown:   p.NoticeMarkdown,
+			SupportMarkdown:  p.SupportMarkdown,
+			ShowInRedeem:     p.ShowInRedeem,
+			Enabled:          p.Enabled,
+			SortOrder:        p.SortOrder,
+			Stock:            st,
+		})
 	}
 	return out, nil
 }
@@ -419,8 +466,8 @@ func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTrad
 					ISPLocationCN: ip.ISPLocationCN,
 					ISPLocation:   ip.ISPLocation,
 					Days:          ip.Days,
-					RawIP:         ip.IP,
-					DirectIP:      ip.DirectIP,
+					RawIP:         crypto.EncryptField(s.cfg.MasterKey, ip.IP),
+					DirectIP:      crypto.EncryptField(s.cfg.MasterKey, ip.DirectIP),
 					ExpireTime:    ip.ExpireTime,
 					Status:        "active",
 				}
@@ -535,6 +582,10 @@ func (s *ShopService) buildOrderDetailDTO(ctx context.Context, order model.ShopO
 		}
 
 		if err := s.db.WithContext(ctx).Where("shop_order_id = ?", order.ID).Order("id ASC").Find(&proxyItems).Error; err == nil && len(proxyItems) > 0 {
+			for i := range proxyItems {
+				proxyItems[i].RawIP = crypto.DecryptField(s.cfg.MasterKey, proxyItems[i].RawIP)
+				proxyItems[i].DirectIP = crypto.DecryptField(s.cfg.MasterKey, proxyItems[i].DirectIP)
+			}
 			// Per ZovoCard Proxy API §4.3: always refresh latest direct_ip before presenting to customer
 			if s.zovo != nil && s.zovo.IsConfigured() {
 				if liveIPs, lErr := s.zovo.ListProxyIPs(ctx); lErr == nil && len(liveIPs) > 0 {
@@ -554,8 +605,8 @@ func (s *ShopService) buildOrderDetailDTO(ctx context.Context, order model.ShopO
 								changed = true
 							}
 							if changed {
-								_ = s.db.WithContext(ctx).Model(&proxyItems[i]).Updates(map[string]any{
-									"direct_ip":   proxyItems[i].DirectIP,
+								_ = s.db.WithContext(ctx).Model(&model.ProxyOrderItem{}).Where("id = ?", proxyItems[i].ID).Updates(map[string]any{
+									"direct_ip":   crypto.EncryptField(s.cfg.MasterKey, proxyItems[i].DirectIP),
 									"expire_time": proxyItems[i].ExpireTime,
 								}).Error
 							}

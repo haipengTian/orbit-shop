@@ -37,6 +37,7 @@ func (r *Runner) Start(ctx context.Context) {
 				if n, err := r.shop.ReleaseExpiredOrders(ctx); err == nil && n > 0 {
 					log.Printf("[worker] released %d expired unpaid shop orders", n)
 				}
+				r.redeem.PurgeSensitiveEphemeralData(ctx)
 			case <-openCardTicker.C:
 				if n := r.redeem.ReconcilePendingOpenCards(ctx); n > 0 {
 					log.Printf("[worker] reconciled %d pending card open orders", n)

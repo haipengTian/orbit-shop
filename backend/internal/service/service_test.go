@@ -8,10 +8,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"orbit-shop/backend/internal/config"
+	"orbit-shop/backend/internal/crypto"
 	"orbit-shop/backend/internal/model"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/payment"
@@ -481,5 +484,121 @@ func TestZovoCardDirectRedeemWebhookAndProxyFulfillment(t *testing.T) {
 	detail, err := shopSvc.QueryOrderByNo(ctx, ordRes.Order.OrderNo, "pass1234", "")
 	if err != nil || len(detail.ProxyItems) != 1 || detail.ProxyItems[0].DirectIP != "fresh-gw.example.net:8001:u1:p1" {
 		t.Fatalf("expected live refreshed direct_ip, got err=%v detail=%+v", err, detail)
+	}
+
+	// Verify RawIP & DirectIP are encrypted at rest in DB
+	var rawRow model.ProxyOrderItem
+	db.First(&rawRow, detail.ProxyItems[0].ID)
+	if !strings.HasPrefix(rawRow.RawIP, "enc:v1:") || !strings.HasPrefix(rawRow.DirectIP, "enc:v1:") {
+		t.Fatalf("expected encrypted proxy IPs in DB, got raw=%q direct=%q", rawRow.RawIP, rawRow.DirectIP)
+	}
+}
+
+func TestSecurityHardeningAndCheckCDK(t *testing.T) {
+	cfg := &config.Config{
+		AppEnv:            "development",
+		DBDriver:          "sqlite",
+		DBDSN:             ":memory:",
+		MasterKey:         "unit-test-strong-master-key-abcdef123456",
+		AdminInitUsername: "admin",
+		AdminInitPassword: "Admin@123456",
+	}
+	db, err := model.InitDB(cfg)
+	if err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	zovoClient := zovocard.NewClient(zovocard.StoredConfig{
+		Enabled:        true,
+		ActiveEnv:      "production",
+		ProdAPIKey:     "sk_prod_test",
+		ProdWebhookSec: "whsec_key_level, whsec_general_level",
+	})
+	orbitClient, _ := orbitcard.NewClient(orbitcard.Config{})
+	payMgr := payment.NewManager(db, cfg.MasterKey)
+	shopSvc := NewShopService(db, cfg, payMgr, zovoClient)
+	redeemSvc := NewRedeemService(db, cfg, orbitClient, zovoClient)
+	ctx := context.Background()
+
+	// 1. PublicProductDTO strips internal cost & upstream routing fields
+	p := model.Product{
+		Slug:             "secret-cost-test",
+		Title:            "公开测试商品",
+		PriceCNY:         "120.00",
+		CostCNY:          "88.50",
+		UpstreamProvider: "zovocard",
+		OrbitProductCode: "P5378OX",
+		CardMaxUsage:     3,
+		ProxyPlanKey:     "secret_plan_key",
+		Enabled:          true,
+		ShowInRedeem:     true,
+		ServiceCode:      "gpt",
+		PlanType:         "plus",
+		PlanBadge:        "Plus",
+	}
+	db.Create(&p)
+	pubList, err := shopSvc.ListPublicProducts(ctx, "", "")
+	if err != nil || len(pubList) == 0 {
+		t.Fatalf("ListPublicProducts failed: %v", err)
+	}
+	rawJSON, _ := json.Marshal(pubList)
+	jsonStr := string(rawJSON)
+	for _, forbidden := range []string{"cost_cny", "88.50", "upstream_provider", "orbit_product_code", "P5378OX", "card_max_usage", "proxy_plan_key", "secret_plan_key"} {
+		if strings.Contains(jsonStr, forbidden) {
+			t.Fatalf("public product JSON leaked internal field %q: %s", forbidden, jsonStr)
+		}
+	}
+
+	// 2. CheckCDKInfo auto-detect
+	db.Create(&model.CDKCode{Code: "GUAPI-AUTO-123456", ProductID: p.ID, Status: "available"})
+	chk, err := redeemSvc.CheckCDKInfo(ctx, "guapi-auto-123456")
+	if err != nil || !chk.Valid || chk.ProductID != p.ID || chk.PlanBadge != "Plus" {
+		t.Fatalf("CheckCDKInfo unexpected: err=%v res=%+v", err, chk)
+	}
+	chkMiss, _ := redeemSvc.CheckCDKInfo(ctx, "GUAPI-MISSING-0000")
+	if chkMiss.Valid || chkMiss.Status != "not_found" {
+		t.Fatalf("expected not_found, got %+v", chkMiss)
+	}
+
+	// 3. Dual comma-separated ZovoCard webhook secret verification
+	whBody := []byte(`{"type":"balance_change","event_id":"dual-sec-1","amount":10,"currency":"USD"}`)
+	mac2 := hmac.New(sha256.New, []byte("whsec_general_level"))
+	mac2.Write(whBody)
+	sig2 := hex.EncodeToString(mac2.Sum(nil))
+	if err := redeemSvc.HandleZovoWebhook(ctx, whBody, sig2); err != nil {
+		t.Fatalf("expected 2nd comma-separated webhook secret to verify, got: %v", err)
+	}
+	if err := redeemSvc.HandleZovoWebhook(ctx, whBody, "deadbeef"); err == nil {
+		t.Fatalf("expected invalid webhook signature to fail")
+	}
+
+	// 4. PurgeSensitiveEphemeralData clears old OTPs (>10m) & expired admin sessions
+	oldTime := time.Now().UTC().Add(-15 * time.Minute)
+	freshTime := time.Now().UTC().Add(-2 * time.Minute)
+	db.Create(&model.WebhookEventLog{Provider: "zovocard", EventKey: "otp-old", EventType: "card_3ds_otp", OTP: "111222", CreatedAt: oldTime})
+	db.Create(&model.WebhookEventLog{Provider: "zovocard", EventKey: "otp-fresh", EventType: "card_3ds_otp", OTP: "333444", CreatedAt: freshTime})
+	db.Create(&model.AdminSession{AdminID: 1, TokenHash: "expired-hash", ExpiresAt: oldTime})
+	db.Create(&model.AdminSession{AdminID: 1, TokenHash: "valid-hash", ExpiresAt: time.Now().UTC().Add(time.Hour)})
+
+	redeemSvc.PurgeSensitiveEphemeralData(ctx)
+
+	var oldLog, freshLog model.WebhookEventLog
+	db.Where("event_key = ?", "otp-old").First(&oldLog)
+	db.Where("event_key = ?", "otp-fresh").First(&freshLog)
+	if oldLog.OTP != "" || freshLog.OTP != "333444" {
+		t.Fatalf("expected old OTP cleared and fresh OTP kept, got old=%q fresh=%q", oldLog.OTP, freshLog.OTP)
+	}
+	var sessionCount int64
+	db.Model(&model.AdminSession{}).Count(&sessionCount)
+	if sessionCount != 1 {
+		t.Fatalf("expected 1 remaining active admin session, got %d", sessionCount)
+	}
+
+	// 5. Redeem access token HMAC sign/verify
+	tok := crypto.SignRedeemAccessToken(cfg.MasterKey, "SUB-2026-ABCDEF")
+	if !crypto.VerifyRedeemAccessToken(cfg.MasterKey, "SUB-2026-ABCDEF", tok) {
+		t.Fatalf("expected valid redeem token to verify")
+	}
+	if crypto.VerifyRedeemAccessToken(cfg.MasterKey, "SUB-2026-OTHER", tok) {
+		t.Fatalf("expected cross-order redeem token to be rejected")
 	}
 }

@@ -37,6 +37,19 @@ func NoStoreMiddleware() gin.HandlerFunc {
 	}
 }
 
+func SecurityHeadersMiddleware(hsts bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if hsts {
+			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		c.Next()
+	}
+}
+
 func CORSMiddleware(allowedOrigins []string) gin.HandlerFunc {
 	allowed := map[string]bool{}
 	for _, o := range allowedOrigins {
@@ -47,7 +60,7 @@ func CORSMiddleware(allowedOrigins []string) gin.HandlerFunc {
 		if origin != "" && allowed[origin] {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Credentials", "true")
-			c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Redeem-Token")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		}
 		if c.Request.Method == http.MethodOptions {
@@ -58,12 +71,13 @@ func CORSMiddleware(allowedOrigins []string) gin.HandlerFunc {
 	}
 }
 
-// RateLimiter provides an in-memory fixed-window IP rate limiter.
+// RateLimiter provides an in-memory fixed-window IP rate limiter with bounded memory eviction.
 type RateLimiter struct {
-	mu      sync.Mutex
-	buckets map[string]*bucket
-	limit   int
-	window  time.Duration
+	mu        sync.Mutex
+	buckets   map[string]*bucket
+	limit     int
+	window    time.Duration
+	lastSweep time.Time
 }
 
 type bucket struct {
@@ -73,9 +87,10 @@ type bucket struct {
 
 func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 	return &RateLimiter{
-		buckets: make(map[string]*bucket),
-		limit:   limit,
-		window:  window,
+		buckets:   make(map[string]*bucket),
+		limit:     limit,
+		window:    window,
+		lastSweep: time.Now(),
 	}
 }
 
@@ -85,6 +100,14 @@ func (rl *RateLimiter) Middleware(scope string) gin.HandlerFunc {
 		now := time.Now()
 
 		rl.mu.Lock()
+		if len(rl.buckets) > 512 && now.Sub(rl.lastSweep) > rl.window {
+			for k, v := range rl.buckets {
+				if now.After(v.resetAt) {
+					delete(rl.buckets, k)
+				}
+			}
+			rl.lastSweep = now
+		}
 		b, ok := rl.buckets[key]
 		if !ok || now.After(b.resetAt) {
 			b = &bucket{count: 0, resetAt: now.Add(rl.window)}
@@ -102,6 +125,64 @@ func (rl *RateLimiter) Middleware(scope string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// LoginLockout guards admin accounts against password brute-forcing (5 consecutive failures -> 15 min lock).
+type LoginLockout struct {
+	mu      sync.Mutex
+	records map[string]*lockRecord
+}
+
+type lockRecord struct {
+	fails       int
+	lockedUntil time.Time
+	lastFailAt  time.Time
+}
+
+func NewLoginLockout() *LoginLockout {
+	return &LoginLockout{records: make(map[string]*lockRecord)}
+}
+
+func (l *LoginLockout) IsLocked(username string) (bool, time.Duration) {
+	key := strings.ToLower(strings.TrimSpace(username))
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r, ok := l.records[key]
+	if !ok {
+		return false, 0
+	}
+	if now.Before(r.lockedUntil) {
+		return true, time.Until(r.lockedUntil)
+	}
+	if now.Sub(r.lastFailAt) > 15*time.Minute {
+		delete(l.records, key)
+	}
+	return false, 0
+}
+
+func (l *LoginLockout) RecordFailure(username string) {
+	key := strings.ToLower(strings.TrimSpace(username))
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r, ok := l.records[key]
+	if !ok || now.Sub(r.lastFailAt) > 15*time.Minute {
+		r = &lockRecord{}
+		l.records[key] = r
+	}
+	r.fails++
+	r.lastFailAt = now
+	if r.fails >= 5 {
+		r.lockedUntil = now.Add(15 * time.Minute)
+	}
+}
+
+func (l *LoginLockout) Reset(username string) {
+	key := strings.ToLower(strings.TrimSpace(username))
+	l.mu.Lock()
+	delete(l.records, key)
+	l.mu.Unlock()
 }
 
 func hashSessionToken(token string) string {
