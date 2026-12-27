@@ -1,13 +1,10 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo } from "react";
-import Link from "next/link";
 import {
   TrendingDown,
   RefreshCw,
   Search,
-  ExternalLink,
-  Copy,
   Globe,
   CreditCard,
   Activity,
@@ -104,7 +101,7 @@ export default function AdminPricingPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiRequest<PricingFXBundle>("/api/v1/shop/pricing-fx");
+      const res = await apiRequest<PricingFXBundle>("/api/v1/admin/zovo/pricing-fx");
       setBundle(res);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "加载全球行情失败");
@@ -167,39 +164,16 @@ export default function AdminPricingPage() {
       .sort((a, b) => (a.markup_percent ?? 999) - (b.markup_percent ?? 999));
   }, [binRates, binSearch]);
 
-  const shareUrl =
-    typeof window !== "undefined" ? `${window.location.origin}/pricing` : "/pricing";
-
   return (
     <div className="space-y-6 pb-10">
       <AdminPageHeader
         title="全球低价区与卡 BIN 实时汇率"
-        description="按账户可用卡段真实外币扣款反推各国 GPT 免税实付美元价、卡 BIN 换汇加价率及当日货币跌幅排行（服务端缓存 10 分钟）"
+        description="仅管理员可见 · 按账户可用卡段真实外币扣款反推各国 GPT 免税实付美元价、卡 BIN 换汇加价率及当日货币跌幅排行（服务端缓存 10 分钟）"
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 text-xs"
-              onClick={() => {
-                navigator.clipboard.writeText(shareUrl);
-                toast.success("已复制公开行情页链接");
-              }}
-            >
-              <Copy className="size-3.5 mr-1.5" />
-              复制公开链接
-            </Button>
-            <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-              <Link href="/pricing" target="_blank" rel="noopener noreferrer">
-                打开公开页
-                <ExternalLink className="size-3 ml-1.5" />
-              </Link>
-            </Button>
-            <Button size="sm" className="h-8 text-xs" onClick={loadData} disabled={loading}>
-              <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
-              刷新行情
-            </Button>
-          </div>
+          <Button size="sm" className="h-8 text-xs" onClick={loadData} disabled={loading}>
+            <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
+            刷新行情
+          </Button>
         }
       />
 

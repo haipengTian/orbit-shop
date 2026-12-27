@@ -1499,12 +1499,6 @@ export default function AdminZovoCardPage() {
                   <ExternalLink className="size-3 ml-1.5" />
                 </Link>
               </Button>
-              <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-                <Link href="/pricing" target="_blank" rel="noopener noreferrer">
-                  公开分享页
-                  <ExternalLink className="size-3 ml-1.5" />
-                </Link>
-              </Button>
             </div>
           </div>
 

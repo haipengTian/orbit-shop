@@ -91,7 +91,6 @@ const navCommerce: NavItem[] = [
 const navExternal: NavItem[] = [
   { href: "/", label: "客户端发卡商城", icon: Store },
   { href: "/redeem", label: "CDK 激活控制台", icon: Sparkles },
-  { href: "/pricing", label: "公开行情看板", icon: TrendingDown },
 ];
 
 const allNav: NavItem[] = [...navFinance, ...navCommerce];

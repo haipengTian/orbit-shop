@@ -54,7 +54,6 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			shop.GET("/products", shopH.ListProducts)
 			shop.GET("/products/:slug", shopH.GetProduct)
 			shop.GET("/payment-channels", shopH.ListPaymentChannels)
-			shop.GET("/pricing-fx", zovoH.PublicPricingFX)
 			shop.POST("/orders", orderLimiter.Middleware("shop_order"), shopH.CreateOrder)
 			shop.POST("/orders/query", orderLimiter.Middleware("shop_query"), shopH.QueryOrder)
 		}
@@ -135,6 +134,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 				zovoGroup.GET("/fx/gpt-pricing", zovoH.GPTPricing)
 				zovoGroup.GET("/fx/card-bins", zovoH.CardBinRates)
 				zovoGroup.GET("/fx/intraday", zovoH.FXIntraday)
+				zovoGroup.GET("/pricing-fx", zovoH.PublicPricingFX)
 				zovoGroup.GET("/proxy/plans", zovoH.ProxyPlans)
 				zovoGroup.GET("/proxy/ips", zovoH.ProxyIPs)
 				zovoGroup.GET("/proxy/ips/:id/renew-quote", zovoH.ProxyRenewQuote)

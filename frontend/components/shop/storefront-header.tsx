@@ -27,7 +27,6 @@ const navLinks = [
   { href: "/", label: "商店", exact: true },
   { href: "/redeem", label: "CDK 激活", exact: false },
   { href: "/orders", label: "订单查询", exact: false },
-  { href: "/pricing", label: "全球行情", exact: false },
 ];
 
 export function BrandLogo({ className }: { className?: string }) {
