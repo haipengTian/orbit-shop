@@ -109,6 +109,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, payMgr 
 
 			admin.GET("/card-pool", adminH.ListCardPool)
 			admin.POST("/card-pool", adminH.AddCardToPool)
+			admin.PUT("/card-pool/:id", adminH.UpdateCardPoolItem)
 			admin.DELETE("/card-pool/:id", adminH.RemoveCardFromPool)
 
 			admin.GET("/orders", adminH.ListShopOrders)

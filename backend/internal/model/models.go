@@ -41,11 +41,16 @@ type Product struct {
 	SeatConfiguration string    `gorm:"size:32" json:"seat_configuration"`
 	PriceCNY          string    `gorm:"type:decimal(12,2);not null" json:"price_cny"`
 	OriginalPriceCNY  string    `gorm:"type:decimal(12,2)" json:"original_price_cny"`
-	CardMode          string    `gorm:"size:32;default:pool_or_create;not null" json:"card_mode"` // pool_only | pool_or_create | create_only
-	OrbitProductCode  string    `gorm:"size:64" json:"orbit_product_code"`
-	InitialCardAmount string    `gorm:"size:32" json:"initial_card_amount"`
-	SingleUseCard     bool      `gorm:"default:true;not null" json:"single_use_card"`
-	MaxServiceFee     string    `gorm:"size:32" json:"max_service_fee"`
+	CardMode            string    `gorm:"size:32;default:pool_or_create;not null" json:"card_mode"` // pool_only | pool_or_create | create_only
+	OrbitProductCode    string    `gorm:"size:64" json:"orbit_product_code"`
+	InitialCardAmount   string    `gorm:"size:32" json:"initial_card_amount"`
+	RequiredCardBalance string    `gorm:"size:32" json:"required_card_balance"`
+	SingleUseCard       bool      `gorm:"default:false;not null" json:"single_use_card"`
+	CardMaxUsage        int       `gorm:"default:3;not null" json:"card_max_usage"`
+	AutoRechargeCard    bool      `gorm:"default:true;not null" json:"auto_recharge_card"`
+	MinRechargeAmount   string    `gorm:"size:32;default:10.00" json:"min_recharge_amount"`
+	ReuseAccountCard    bool      `gorm:"default:true;not null" json:"reuse_account_card"`
+	MaxServiceFee       string    `gorm:"size:32" json:"max_service_fee"`
 	StockMode         string    `gorm:"size:32;default:pool;not null" json:"stock_mode"` // pool (pre-generated CDKs) | auto_generate
 	CDKPrefix         string    `gorm:"size:16;default:ORB" json:"cdk_prefix"`
 	SoldCount         int64     `gorm:"default:0;not null" json:"sold_count"`
@@ -109,9 +114,9 @@ type CardPoolItem struct {
 	ProductCode     string     `gorm:"size:64;index" json:"product_code"`
 	MaskedCardNo    string     `gorm:"size:64" json:"masked_card_no"`
 	Status          string     `gorm:"size:24;index;default:active;not null" json:"status"` // active | in_use | consumed | frozen | deleted
-	SingleUse       bool       `gorm:"default:true;not null" json:"single_use"`
+	SingleUse       bool       `gorm:"default:false;not null" json:"single_use"`
 	UsageCount      int        `gorm:"default:0;not null" json:"usage_count"`
-	MaxUsage        int        `gorm:"default:1;not null" json:"max_usage"`
+	MaxUsage        int        `gorm:"default:3;not null" json:"max_usage"`
 	LockedByOrderNo string     `gorm:"size:64;index" json:"locked_by_order_no"`
 	Note            string     `gorm:"size:255" json:"note"`
 	LastSyncedAt    *time.Time `json:"last_synced_at"`
@@ -129,6 +134,7 @@ type CardOpenOrder struct {
 	OrbitCardID       int64      `gorm:"index" json:"orbit_card_id"`
 	ProductCode       string     `gorm:"size:64;not null" json:"product_code"`
 	Amount            string     `gorm:"size:32;not null" json:"amount"`
+	MaxUsage          int        `gorm:"default:3;not null" json:"max_usage"`
 	Status            string     `gorm:"size:32;index;default:waiting_confirmation;not null" json:"status"` // waiting_confirmation | reconcile_required | success | failed | refunded
 	Completed         bool       `gorm:"default:false;not null" json:"completed"`
 	RetryAfterSeconds int        `gorm:"default:5;not null" json:"retry_after_seconds"`
@@ -155,6 +161,7 @@ type RedemptionOrder struct {
 	SeatConfiguration     string     `gorm:"size:32" json:"seat_configuration"`
 	OrbitCardID           int64      `gorm:"index" json:"orbit_card_id"`
 	CardOpenOrderNo       string     `gorm:"size:64" json:"card_open_order_no"`
+	CardRechargedAmount   string     `gorm:"size:32" json:"card_recharged_amount"`
 	OrbitTaskNo           string     `gorm:"size:128;index" json:"orbit_task_no"`
 	TargetEmail           string     `gorm:"size:160;index" json:"target_email"`
 	Status                string     `gorm:"size:32;index;default:queued;not null" json:"status"` // queued | allocating_card | processing | awaiting_captcha | reconciling | succeeded | failed

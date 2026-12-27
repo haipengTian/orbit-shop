@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -19,12 +20,14 @@ import (
 )
 
 var (
-	ErrCDKInvalid       = errors.New("卡密不存在或格式错误")
-	ErrCDKUnavailable   = errors.New("卡密已被使用、正在处理中或已作废")
-	ErrProductMismatch  = errors.New("所选充值产品与该卡密不匹配")
-	ErrSessionInvalid   = errors.New("Session 格式无效，请粘贴完整的 ChatGPT Session JSON 或 Grok SSO")
-	ErrNoAvailableCard  = errors.New("当前暂无可用支付卡，请联系管理员补卡或配置自动开卡参数")
-	ErrConcurrencyLimit = errors.New("当前充值队列较忙，请 10 秒后重试")
+	ErrCDKInvalid        = errors.New("卡密不存在或格式错误")
+	ErrCDKUnavailable    = errors.New("卡密已被使用、正在处理中或已作废")
+	ErrProductMismatch   = errors.New("所选充值产品与该卡密不匹配")
+	ErrSessionInvalid    = errors.New("Session 格式无效，请粘贴完整的 ChatGPT Session JSON 或 Grok SSO")
+	ErrNoAvailableCard   = errors.New("当前暂无可用支付卡，请联系管理员补卡或配置自动开卡参数")
+	ErrConcurrencyLimit  = errors.New("当前充值队列较忙，请 10 秒后重试")
+	errCardUnusable      = errors.New("card unusable")
+	errCardLowBalance    = errors.New("card insufficient balance")
 )
 
 type RedeemService struct {
@@ -156,20 +159,22 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		return nil, ctx.Err()
 	}
 
-	// Step 3: Allocate card_id (pool_only | pool_or_create | create_only)
-	cardID, openOrderNo, cardErr := s.allocateCard(ctx, &product, order.ClientOrderNo)
+	// Step 3: Allocate card_id (sticky renewal / pool / auto-recharge / createCard)
+	cardID, openOrderNo, rechargedAmt, cardErr := s.allocateCard(ctx, &product, order.ClientOrderNo, order.TargetEmail)
 	if cardErr != nil {
 		s.rejectAndReleaseCDK(ctx, &order, 0, "CARD_ALLOCATION_FAILED", cardErr.Error())
 		return nil, cardErr
 	}
 
 	_ = s.db.WithContext(ctx).Model(&order).Updates(map[string]any{
-		"orbit_card_id":      cardID,
-		"card_open_order_no": openOrderNo,
-		"status":             "processing",
+		"orbit_card_id":         cardID,
+		"card_open_order_no":    openOrderNo,
+		"card_recharged_amount": rechargedAmt,
+		"status":                "processing",
 	}).Error
 	order.OrbitCardID = cardID
 	order.CardOpenOrderNo = openOrderNo
+	order.CardRechargedAmount = rechargedAmt
 
 	// Step 4: Submit subscription request to Orbitcard
 	subReq := orbitcard.CreateSubscriptionRequest{
@@ -424,56 +429,271 @@ func (s *RedeemService) LookupByCDK(ctx context.Context, cdkCode string) (*Redee
 	return s.PollRedemption(ctx, order.ClientOrderNo)
 }
 
-func (s *RedeemService) allocateCard(ctx context.Context, product *model.Product, orderNo string) (int64, string, error) {
-	// 1. Try card pool first unless create_only
-	if product.CardMode != "create_only" {
-		var card model.CardPoolItem
-		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			q := tx.Where("status = ? AND usage_count < max_usage", "active")
-			if product.OrbitProductCode != "" {
-				q = q.Where("product_code = ? OR product_code = ''", product.OrbitProductCode)
-			}
-			q = q.Order("usage_count ASC, id ASC")
-			if s.cfg.DBDriver == "postgres" {
-				q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
-			}
-			if err := q.First(&card).Error; err != nil {
-				return err
-			}
-			return tx.Model(&card).Updates(map[string]any{
-				"status":             "in_use",
-				"locked_by_order_no": orderNo,
-			}).Error
-		})
-		if err == nil && card.OrbitCardID > 0 {
-			return card.OrbitCardID, "", nil
+func effectiveCardMaxUsage(product *model.Product) int {
+	if product != nil {
+		if product.CardMaxUsage >= 1 {
+			return product.CardMaxUsage
 		}
+		if product.SingleUseCard {
+			return 1
+		}
+	}
+	return 3
+}
+
+func parseFlexDecimal(raw any) (decimal.Decimal, bool) {
+	switch v := raw.(type) {
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return decimal.Zero, false
+		}
+		d, err := decimal.NewFromString(s)
+		return d, err == nil
+	case json.Number:
+		d, err := decimal.NewFromString(v.String())
+		return d, err == nil
+	case float64:
+		return decimal.NewFromFloat(v), true
+	default:
+		return decimal.Zero, false
+	}
+}
+
+func (s *RedeemService) unlockPoolCard(ctx context.Context, cardID int64, orderNo string, newStatus string) {
+	if newStatus == "" {
+		newStatus = "active"
+	}
+	_ = s.db.WithContext(ctx).Model(&model.CardPoolItem{}).
+		Where("orbit_card_id = ? AND locked_by_order_no = ?", cardID, orderNo).
+		Updates(map[string]any{"status": newStatus, "locked_by_order_no": ""}).Error
+}
+
+// ensureCardReadyForSubscription checks live card status & balance via cardDetail.
+// If balance is below required amount (+ min_retained_balance), it automatically tops up
+// via idempotent rechargeCard when product.AutoRechargeCard is enabled.
+func (s *RedeemService) ensureCardReadyForSubscription(ctx context.Context, cardID int64, product *model.Product, orderNo string) (string, error) {
+	reqBalStr := strings.TrimSpace(product.RequiredCardBalance)
+	if reqBalStr == "" {
+		reqBalStr = strings.TrimSpace(product.InitialCardAmount)
+	}
+	if reqBalStr == "" {
+		// No balance threshold configured on product -> skip live balance verification
+		return "", nil
+	}
+	requiredBal, err := decimal.NewFromString(reqBalStr)
+	if err != nil || requiredBal.LessThanOrEqual(decimal.Zero) {
+		return "", nil
+	}
+
+	raw, err := s.orbit.CardDetail(ctx, orbitcard.CardDetailRequest{
+		CardID:          cardID,
+		RevealSensitive: false,
+	})
+	if err != nil {
+		return "", fmt.Errorf("查询卡片 #%d 实时余额失败: %w", cardID, err)
+	}
+
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.UseNumber()
+	var detail map[string]any
+	if err := dec.Decode(&detail); err != nil {
+		return "", fmt.Errorf("解析卡片 #%d 详情失败: %w", cardID, err)
+	}
+
+	status := strings.ToUpper(strings.TrimSpace(fmt.Sprint(detail["status"])))
+	switch status {
+	case "CANCELLED", "FROZEN", "INACTIVE":
+		s.unlockPoolCard(ctx, cardID, orderNo, "frozen")
+		return "", fmt.Errorf("%w: 卡片 #%d 当前状态为 %s", errCardUnusable, cardID, status)
+	case "DELETED", "CLOSED":
+		s.unlockPoolCard(ctx, cardID, orderNo, "deleted")
+		return "", fmt.Errorf("%w: 卡片 #%d 当前状态为 %s", errCardUnusable, cardID, status)
+	}
+
+	var currentBal decimal.Decimal
+	var hasBal bool
+	for _, key := range []string{"available_amount", "available_balance", "balance"} {
+		if d, ok := parseFlexDecimal(detail[key]); ok {
+			currentBal = d
+			hasBal = true
+			break
+		}
+	}
+	if !hasBal {
+		return "", nil
+	}
+
+	minRetained := decimal.Zero
+	if d, ok := parseFlexDecimal(detail["min_retained_balance"]); ok && d.GreaterThan(decimal.Zero) {
+		minRetained = d
+	}
+
+	targetBal := requiredBal.Add(minRetained)
+	if currentBal.GreaterThanOrEqual(targetBal) {
+		return "", nil
+	}
+
+	if !product.AutoRechargeCard {
+		s.unlockPoolCard(ctx, cardID, orderNo, "active")
+		return "", fmt.Errorf("%w: 卡片 #%d 余额不足（当前 $%s，需 $%s）且未开启自动补差充值", errCardLowBalance, cardID, currentBal.StringFixed(2), targetBal.StringFixed(2))
+	}
+
+	deficit := targetBal.Sub(currentBal)
+	rechargeAmt := deficit
+	if minStr := strings.TrimSpace(product.MinRechargeAmount); minStr != "" {
+		if minRec, mErr := decimal.NewFromString(minStr); mErr == nil && minRec.GreaterThan(rechargeAmt) {
+			rechargeAmt = minRec
+		}
+	}
+	rechargeAmt = rechargeAmt.RoundUp(2)
+	rechargeStr := rechargeAmt.StringFixed(2)
+
+	idemKey := fmt.Sprintf("topup-%s-%d", orderNo, cardID)
+	if _, err := s.orbit.RechargeCard(ctx, orbitcard.CardFundRequest{
+		CardID: cardID,
+		Amount: rechargeStr,
+	}, idemKey); err != nil {
+		s.unlockPoolCard(ctx, cardID, orderNo, "active")
+		return "", fmt.Errorf("卡片 #%d 余额不足（当前 $%s，需 $%s），自动补充 $%s 失败：%w",
+			cardID, currentBal.StringFixed(2), targetBal.StringFixed(2), rechargeStr, err)
+	}
+
+	return rechargeStr, nil
+}
+
+func (s *RedeemService) lockSpecificPoolCard(ctx context.Context, cardID int64, product *model.Product, orderNo string) bool {
+	var locked bool
+	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Where("orbit_card_id = ? AND status = ? AND usage_count < max_usage", cardID, "active")
+		if product.OrbitProductCode != "" {
+			q = q.Where("product_code = ? OR product_code = ''", product.OrbitProductCode)
+		}
+		if s.cfg.DBDriver == "postgres" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+		}
+		var card model.CardPoolItem
+		if err := q.First(&card).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&card).Updates(map[string]any{
+			"status":             "in_use",
+			"locked_by_order_no": orderNo,
+		}).Error; err != nil {
+			return err
+		}
+		locked = true
+		return nil
+	})
+	return locked
+}
+
+func (s *RedeemService) allocateCard(ctx context.Context, product *model.Product, orderNo string, targetEmail string) (int64, string, string, error) {
+	maxUsage := effectiveCardMaxUsage(product)
+
+	// 1. Try card pool (sticky account card first, then general pool) unless create_only
+	if product.CardMode != "create_only" {
+		tried := make([]int64, 0, 6)
+		var lastSkippableErr error
+
+		// 1a. Sticky renewal: prefer the card this targetEmail last succeeded with
+		if product.ReuseAccountCard && strings.TrimSpace(targetEmail) != "" {
+			var prevOrder model.RedemptionOrder
+			qPrev := s.db.WithContext(ctx).
+				Where("LOWER(target_email) = LOWER(?) AND status = ? AND orbit_card_id > 0", strings.TrimSpace(targetEmail), "succeeded")
+			if product.ServiceCode != "" {
+				qPrev = qPrev.Where("service_code = ?", product.ServiceCode)
+			}
+			if err := qPrev.Order("id DESC").First(&prevOrder).Error; err == nil && prevOrder.OrbitCardID > 0 {
+				if s.lockSpecificPoolCard(ctx, prevOrder.OrbitCardID, product, orderNo) {
+					tried = append(tried, prevOrder.OrbitCardID)
+					rechargedAmt, readyErr := s.ensureCardReadyForSubscription(ctx, prevOrder.OrbitCardID, product, orderNo)
+					if readyErr == nil {
+						return prevOrder.OrbitCardID, "", rechargedAmt, nil
+					}
+					if errors.Is(readyErr, errCardUnusable) || errors.Is(readyErr, errCardLowBalance) {
+						lastSkippableErr = readyErr
+					} else {
+						s.unlockPoolCard(ctx, prevOrder.OrbitCardID, orderNo, "active")
+						return 0, "", "", readyErr
+					}
+				}
+			}
+		}
+
+		// 1b. General pool loop (skip frozen/deleted or low-balance cards if auto-recharge is off)
+		for attempt := 0; attempt < 5; attempt++ {
+			var card model.CardPoolItem
+			err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				q := tx.Where("status = ? AND usage_count < max_usage", "active")
+				if product.OrbitProductCode != "" {
+					q = q.Where("product_code = ? OR product_code = ''", product.OrbitProductCode)
+				}
+				if len(tried) > 0 {
+					q = q.Where("orbit_card_id NOT IN ?", tried)
+				}
+				q = q.Order("usage_count ASC, id ASC")
+				if s.cfg.DBDriver == "postgres" {
+					q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+				}
+				if err := q.First(&card).Error; err != nil {
+					return err
+				}
+				return tx.Model(&card).Updates(map[string]any{
+					"status":             "in_use",
+					"locked_by_order_no": orderNo,
+				}).Error
+			})
+			if err != nil || card.OrbitCardID <= 0 {
+				break
+			}
+			tried = append(tried, card.OrbitCardID)
+
+			rechargedAmt, readyErr := s.ensureCardReadyForSubscription(ctx, card.OrbitCardID, product, orderNo)
+			if readyErr == nil {
+				return card.OrbitCardID, "", rechargedAmt, nil
+			}
+			if errors.Is(readyErr, errCardUnusable) || errors.Is(readyErr, errCardLowBalance) {
+				lastSkippableErr = readyErr
+				continue
+			}
+			// Fatal error (e.g. recharge failed due to insufficient wallet balance)
+			s.unlockPoolCard(ctx, card.OrbitCardID, orderNo, "active")
+			return 0, "", "", readyErr
+		}
+
 		if product.CardMode == "pool_only" {
-			return 0, "", ErrNoAvailableCard
+			if lastSkippableErr != nil {
+				return 0, "", "", lastSkippableErr
+			}
+			return 0, "", "", ErrNoAvailableCard
 		}
 	}
 
 	// 2. Fallback or create_only: open a fresh card via Orbitcard createCard with full idempotency persistence
 	if product.OrbitProductCode == "" || product.InitialCardAmount == "" {
-		return 0, "", ErrNoAvailableCard
+		return 0, "", "", ErrNoAvailableCard
 	}
 
-	openOrder, err := s.OpenCardWithPersistence(ctx, product.OrbitProductCode, product.InitialCardAmount, product.SingleUseCard, "自动开卡:"+orderNo)
+	openOrder, err := s.OpenCardWithPersistence(ctx, product.OrbitProductCode, product.InitialCardAmount, maxUsage, "自动开卡:"+orderNo)
 	if err != nil {
-		return 0, "", fmt.Errorf("自动开卡失败: %w", err)
+		return 0, "", "", fmt.Errorf("自动开卡失败: %w", err)
 	}
 	if openOrder.Status == "success" && openOrder.OrbitCardID > 0 {
 		// Lock newly opened card for this redemption
 		_ = s.db.WithContext(ctx).Model(&model.CardPoolItem{}).
 			Where("orbit_card_id = ?", openOrder.OrbitCardID).
 			Updates(map[string]any{"status": "in_use", "locked_by_order_no": orderNo}).Error
-		return openOrder.OrbitCardID, openOrder.LocalOrderNo, nil
+		return openOrder.OrbitCardID, openOrder.LocalOrderNo, "", nil
 	}
-	return 0, openOrder.LocalOrderNo, errors.New("新卡正在异步开通中，请 15 秒后重新点击提交（系统已记录开卡单，不会重复扣费）")
+	return 0, openOrder.LocalOrderNo, "", errors.New("新卡正在异步开通中，请 15 秒后重新点击提交（系统已记录开卡单，不会重复扣费）")
 }
 
 // OpenCardWithPersistence strictly follows Orbitcard's createCard persistence & replay contract.
-func (s *RedeemService) OpenCardWithPersistence(ctx context.Context, productCode, amount string, singleUse bool, note string) (*model.CardOpenOrder, error) {
+func (s *RedeemService) OpenCardWithPersistence(ctx context.Context, productCode, amount string, maxUsage int, note string) (*model.CardOpenOrder, error) {
+	if maxUsage < 1 {
+		maxUsage = 3
+	}
 	reqBody, err := json.Marshal(orbitcard.CreateCardRequest{
 		ProductCode: productCode,
 		Amount:      amount,
@@ -491,6 +711,7 @@ func (s *RedeemService) OpenCardWithPersistence(ctx context.Context, productCode
 		RawBody:           string(reqBody),
 		ProductCode:       productCode,
 		Amount:            amount,
+		MaxUsage:          maxUsage,
 		Status:            "waiting_confirmation",
 		RetryAfterSeconds: 5,
 	}
@@ -499,14 +720,14 @@ func (s *RedeemService) OpenCardWithPersistence(ctx context.Context, productCode
 		return nil, err
 	}
 
-	if err := s.ReplayOpenCardOrder(ctx, &openOrder, singleUse, note); err != nil {
+	if err := s.ReplayOpenCardOrder(ctx, &openOrder, note); err != nil {
 		return &openOrder, err
 	}
 	return &openOrder, nil
 }
 
 // ReplayOpenCardOrder safely replays an existing CardOpenOrder with its exact persisted IdempotencyKey & RawBody.
-func (s *RedeemService) ReplayOpenCardOrder(ctx context.Context, openOrder *model.CardOpenOrder, singleUse bool, note string) error {
+func (s *RedeemService) ReplayOpenCardOrder(ctx context.Context, openOrder *model.CardOpenOrder, note string) error {
 	resp, err := s.orbit.CreateCardRaw(ctx, []byte(openOrder.RawBody), openOrder.IdempotencyKey)
 	outcome, data := orbitcard.ClassifyCreateCard(resp, err)
 
@@ -535,15 +756,15 @@ func (s *RedeemService) ReplayOpenCardOrder(ctx context.Context, openOrder *mode
 		openOrder.OrbitCardID = data.CardID
 
 		// Register opened card into local CardPool
-		maxUsage := 1
-		if !singleUse {
-			maxUsage = 999
+		maxUsage := openOrder.MaxUsage
+		if maxUsage < 1 {
+			maxUsage = 3
 		}
 		poolItem := model.CardPoolItem{
 			OrbitCardID:  data.CardID,
 			ProductCode:  openOrder.ProductCode,
 			Status:       "active",
-			SingleUse:    singleUse,
+			SingleUse:    maxUsage == 1,
 			MaxUsage:     maxUsage,
 			Note:         note,
 			LastSyncedAt: &now,
@@ -601,7 +822,7 @@ func (s *RedeemService) ReconcilePendingOpenCards(ctx context.Context) int {
 		return 0
 	}
 	for i := range orders {
-		_ = s.ReplayOpenCardOrder(ctx, &orders[i], true, "后台自动对账入池")
+		_ = s.ReplayOpenCardOrder(ctx, &orders[i], "后台自动对账入池")
 	}
 	return len(orders)
 }
@@ -643,8 +864,16 @@ func (s *RedeemService) finalizeSucceeded(ctx context.Context, order *model.Rede
 			var card model.CardPoolItem
 			if err := tx.Where("orbit_card_id = ?", order.OrbitCardID).First(&card).Error; err == nil {
 				newUsage := card.UsageCount + 1
+				maxUse := card.MaxUsage
+				if maxUse < 1 {
+					if card.SingleUse {
+						maxUse = 1
+					} else {
+						maxUse = 3
+					}
+				}
 				nextStatus := "active"
-				if card.SingleUse || newUsage >= card.MaxUsage {
+				if newUsage >= maxUse {
 					nextStatus = "consumed"
 				}
 				_ = tx.Model(&card).Updates(map[string]any{

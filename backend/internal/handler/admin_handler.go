@@ -286,16 +286,25 @@ func (h *AdminHandler) OrbitOpenCard(c *gin.Context) {
 	var req struct {
 		ProductCode string `json:"product_code"`
 		Amount      string `json:"amount"`
-		SingleUse   bool   `json:"single_use"`
+		SingleUse   *bool  `json:"single_use"`
+		MaxUsage    int    `json:"max_usage"`
 		Note        string `json:"note"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.ProductCode == "" || req.Amount == "" {
 		errJSON(c, http.StatusBadRequest, "请提供 product_code 和 amount")
 		return
 	}
-	openOrder, err := h.redeem.OpenCardWithPersistence(c.Request.Context(), req.ProductCode, req.Amount, req.SingleUse, req.Note)
+	maxUsage := req.MaxUsage
+	if maxUsage < 1 {
+		if req.SingleUse != nil && *req.SingleUse {
+			maxUsage = 1
+		} else {
+			maxUsage = 3
+		}
+	}
+	openOrder, err := h.redeem.OpenCardWithPersistence(c.Request.Context(), req.ProductCode, req.Amount, maxUsage, req.Note)
 	writeAuditLog(h.db, c, "orbit.create_card", "card_open_order", openOrder.LocalOrderNo, gin.H{
-		"product_code": req.ProductCode, "amount": req.Amount, "status": openOrder.Status, "card_id": openOrder.OrbitCardID,
+		"product_code": req.ProductCode, "amount": req.Amount, "max_usage": maxUsage, "status": openOrder.Status, "card_id": openOrder.OrbitCardID,
 	})
 	if err != nil && openOrder.Status != "waiting_confirmation" && openOrder.Status != "reconcile_required" {
 		errJSON(c, http.StatusBadGateway, err.Error())
@@ -519,6 +528,24 @@ func (h *AdminHandler) UpsertProduct(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "商品价格必须为有效数字字符串")
 		return
 	}
+	if strings.TrimSpace(in.RequiredCardBalance) != "" {
+		if d, err := decimal.NewFromString(strings.TrimSpace(in.RequiredCardBalance)); err != nil || d.IsNegative() {
+			errJSON(c, http.StatusBadRequest, "单次订阅所需卡内最低余额必须为非负数字")
+			return
+		}
+		in.RequiredCardBalance = strings.TrimSpace(in.RequiredCardBalance)
+	}
+	if strings.TrimSpace(in.MinRechargeAmount) != "" {
+		if d, err := decimal.NewFromString(strings.TrimSpace(in.MinRechargeAmount)); err != nil || d.IsNegative() {
+			errJSON(c, http.StatusBadRequest, "自动充卡最低单笔充值额必须为非负数字")
+			return
+		}
+		in.MinRechargeAmount = strings.TrimSpace(in.MinRechargeAmount)
+	}
+	if in.CardMaxUsage < 1 {
+		in.CardMaxUsage = 3
+	}
+	in.SingleUseCard = in.CardMaxUsage == 1
 	if strings.TrimSpace(in.Slug) == "" {
 		in.Slug = strings.ToLower(strings.ReplaceAll(in.PlanType, " ", "-")) + "-" + strconv.FormatInt(time.Now().Unix()%10000, 10)
 	}
@@ -660,7 +687,7 @@ func (h *AdminHandler) AddCardToPool(c *gin.Context) {
 		OrbitCardID  int64  `json:"orbit_card_id"`
 		ProductCode  string `json:"product_code"`
 		MaskedCardNo string `json:"masked_card_no"`
-		SingleUse    bool   `json:"single_use"`
+		SingleUse    *bool  `json:"single_use"`
 		MaxUsage     int    `json:"max_usage"`
 		Note         string `json:"note"`
 	}
@@ -670,21 +697,22 @@ func (h *AdminHandler) AddCardToPool(c *gin.Context) {
 	}
 	maxUse := req.MaxUsage
 	if maxUse < 1 {
-		if req.SingleUse {
+		if req.SingleUse != nil && *req.SingleUse {
 			maxUse = 1
 		} else {
-			maxUse = 999
+			maxUse = 3
 		}
 	}
+	singleUse := maxUse == 1
 	now := time.Now().UTC()
 	item := model.CardPoolItem{
 		OrbitCardID:  req.OrbitCardID,
-		ProductCode:  req.ProductCode,
-		MaskedCardNo: req.MaskedCardNo,
+		ProductCode:  strings.TrimSpace(req.ProductCode),
+		MaskedCardNo: strings.TrimSpace(req.MaskedCardNo),
 		Status:       "active",
-		SingleUse:    req.SingleUse,
+		SingleUse:    singleUse,
 		MaxUsage:     maxUse,
-		Note:         req.Note,
+		Note:         strings.TrimSpace(req.Note),
 		LastSyncedAt: &now,
 	}
 	if err := h.db.Clauses(clause.OnConflict{
@@ -694,7 +722,52 @@ func (h *AdminHandler) AddCardToPool(c *gin.Context) {
 		errJSON(c, http.StatusInternalServerError, "加入卡池失败")
 		return
 	}
-	writeAuditLog(h.db, c, "card_pool.upsert", "orbit_card", strconv.FormatInt(req.OrbitCardID, 10), gin.H{"single_use": req.SingleUse, "max_usage": maxUse})
+	writeAuditLog(h.db, c, "card_pool.upsert", "orbit_card", strconv.FormatInt(req.OrbitCardID, 10), gin.H{"single_use": singleUse, "max_usage": maxUse})
+	okJSON(c, item)
+}
+
+func (h *AdminHandler) UpdateCardPoolItem(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		errJSON(c, http.StatusBadRequest, "无效卡池记录 ID")
+		return
+	}
+	var item model.CardPoolItem
+	if err := h.db.First(&item, id).Error; err != nil {
+		errJSON(c, http.StatusNotFound, "未找到该卡池记录")
+		return
+	}
+	var req struct {
+		ProductCode  string `json:"product_code"`
+		MaskedCardNo string `json:"masked_card_no"`
+		MaxUsage     int    `json:"max_usage"`
+		Note         string `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.MaxUsage < 1 || req.MaxUsage > 999 {
+		errJSON(c, http.StatusBadRequest, "每卡最大充值次数需在 1–999 之间")
+		return
+	}
+
+	nextStatus := item.Status
+	if item.Status == "consumed" && item.UsageCount < req.MaxUsage {
+		nextStatus = "active"
+	} else if item.Status == "active" && item.UsageCount >= req.MaxUsage {
+		nextStatus = "consumed"
+	}
+	updates := map[string]any{
+		"product_code":   strings.TrimSpace(req.ProductCode),
+		"masked_card_no": strings.TrimSpace(req.MaskedCardNo),
+		"max_usage":      req.MaxUsage,
+		"single_use":     req.MaxUsage == 1,
+		"status":         nextStatus,
+		"note":           strings.TrimSpace(req.Note),
+	}
+	if err := h.db.Model(&item).Updates(updates).Error; err != nil {
+		errJSON(c, http.StatusInternalServerError, "更新卡池配置失败")
+		return
+	}
+	_ = h.db.First(&item, id).Error
+	writeAuditLog(h.db, c, "card_pool.update", "orbit_card", strconv.FormatInt(item.OrbitCardID, 10), gin.H{"max_usage": req.MaxUsage, "status": nextStatus})
 	okJSON(c, item)
 }
 
@@ -742,8 +815,14 @@ func (h *AdminHandler) ListRedemptions(c *gin.Context) {
 		q = q.Where("status = ?", status)
 	}
 	if search := strings.TrimSpace(c.Query("search")); search != "" {
-		q = q.Where("client_order_no LIKE ? OR orbit_task_no LIKE ? OR cdk_code_text LIKE ? OR target_email LIKE ?",
-			"%"+search+"%", "%"+search+"%", "%"+search+"%", "%"+search+"%")
+		cleanCardID := strings.TrimPrefix(search, "#")
+		if cid, parseErr := strconv.ParseInt(cleanCardID, 10, 64); parseErr == nil && cid > 0 {
+			q = q.Where("client_order_no LIKE ? OR orbit_task_no LIKE ? OR cdk_code_text LIKE ? OR target_email LIKE ? OR orbit_card_id = ?",
+				"%"+search+"%", "%"+search+"%", "%"+search+"%", "%"+search+"%", cid)
+		} else {
+			q = q.Where("client_order_no LIKE ? OR orbit_task_no LIKE ? OR cdk_code_text LIKE ? OR target_email LIKE ?",
+				"%"+search+"%", "%"+search+"%", "%"+search+"%", "%"+search+"%")
+		}
 	}
 	var total int64
 	q.Count(&total)

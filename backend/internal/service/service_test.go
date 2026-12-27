@@ -197,3 +197,131 @@ func TestEndToEndBuyAndRedeemWithCaptchaFlow(t *testing.T) {
 		t.Fatalf("expected single-use card consumed with usage=1, got status=%s usage=%d", cardRow.Status, cardRow.UsageCount)
 	}
 }
+
+func TestThreeUseCardWithAutoRechargeAndStickyRenewal(t *testing.T) {
+	var (
+		subSeq          atomic.Int32
+		card51001Bal    = "20.00"
+		rechargeAmounts []string
+	)
+	mockOrbit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/open/v1/cardDetail":
+			var req orbitcard.CardDetailRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			bal := "20.00"
+			if req.CardID == 51001 {
+				bal = card51001Bal
+			}
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"status":"ACTIVE","available_amount":"` + bal + `","min_retained_balance":"0.00"}}`))
+		case "/api/open/v1/rechargeCard":
+			var req orbitcard.CardFundRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			rechargeAmounts = append(rechargeAmounts, req.Amount)
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"order_no":"RC-1","amount":"` + req.Amount + `","status":"success"}}`))
+		case "/api/open/v1/createSubscription":
+			n := subSeq.Add(1)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{
+				"code": 0, "msg": "ok",
+				"data": {
+					"task_no": "SUB-3X-` + string(rune('0'+n)) + `",
+					"plan_type": "gpt-plus",
+					"service_fee": "0.15",
+					"fee_status": "settled",
+					"upstream_status": "succeeded",
+					"status": "succeeded",
+					"subscription_succeeded": true,
+					"subscriptionCancelled": true
+				}
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockOrbit.Close()
+
+	_, redeemSvc, prod := setupTestEnv(t, mockOrbit.URL)
+	ctx := context.Background()
+
+	// Remove default test card 42001, configure product for 3x reuse + auto-recharge ($16 required, $10 min top-up)
+	redeemSvc.db.Where("orbit_card_id = ?", 42001).Delete(&model.CardPoolItem{})
+	redeemSvc.db.Model(prod).Updates(map[string]any{
+		"orbit_product_code":    "OC446619",
+		"initial_card_amount":   "20.00",
+		"required_card_balance": "16.00",
+		"card_max_usage":        3,
+		"single_use_card":       false,
+		"auto_recharge_card":    true,
+		"min_recharge_amount":   "10.00",
+		"reuse_account_card":    true,
+	})
+
+	// Seed card #51001 with max_usage=3 and fresh card #51002 with max_usage=3
+	redeemSvc.db.Create(&model.CardPoolItem{
+		OrbitCardID: 51001, ProductCode: "OC446619", Status: "active", SingleUse: false, MaxUsage: 3,
+	})
+
+	var cdks []model.CDKCode
+	redeemSvc.db.Where("product_id = ? AND status = ?", prod.ID, "available").Order("id ASC").Find(&cdks)
+	if len(cdks) < 4 {
+		t.Fatalf("expected at least 4 seeded cdks, got %d", len(cdks))
+	}
+
+	// 1st charge: alice@example.com -> card #51001 has $20.00 >= $16.00 -> NO recharge needed
+	res1, err := redeemSvc.SubmitRedemption(ctx, SubmitRedeemInput{
+		ProductID:   prod.ID,
+		CDKCode:     cdks[0].Code,
+		SessionJSON: json.RawMessage(`{"user":{"email":"alice@example.com"},"accessToken":"tok1"}`),
+	}, "127.0.0.1")
+	if err != nil || res1.Order.OrbitCardID != 51001 || res1.Order.CardRechargedAmount != "" {
+		t.Fatalf("1st charge unexpected: err=%v order=%+v", err, res1)
+	}
+
+	// 2nd charge: bob@example.com -> card #51001 now has $4.65 -> deficit $11.35 (> min $10) -> auto-recharges $11.35
+	card51001Bal = "4.65"
+	res2, err := redeemSvc.SubmitRedemption(ctx, SubmitRedeemInput{
+		ProductID:   prod.ID,
+		CDKCode:     cdks[1].Code,
+		SessionJSON: json.RawMessage(`{"user":{"email":"bob@example.com"},"accessToken":"tok2"}`),
+	}, "127.0.0.1")
+	if err != nil || res2.Order.OrbitCardID != 51001 || res2.Order.CardRechargedAmount != "11.35" {
+		t.Fatalf("2nd charge unexpected: err=%v order=%+v", err, res2)
+	}
+
+	// Add a brand new unused card #51002 into pool BEFORE Alice's 3rd renewal!
+	// Because reuse_account_card=true, Alice should STICK to #51001 even though #51002 has usage_count=0!
+	redeemSvc.db.Create(&model.CardPoolItem{
+		OrbitCardID: 51002, ProductCode: "OC446619", Status: "active", SingleUse: false, MaxUsage: 3,
+	})
+	// Set #51001 balance to $12.00 -> deficit $4.00 < min_recharge_amount $10.00 -> must top up $10.00!
+	card51001Bal = "12.00"
+	res3, err := redeemSvc.SubmitRedemption(ctx, SubmitRedeemInput{
+		ProductID:   prod.ID,
+		CDKCode:     cdks[2].Code,
+		SessionJSON: json.RawMessage(`{"user":{"email":"alice@example.com"},"accessToken":"tok3"}`),
+	}, "127.0.0.1")
+	if err != nil || res3.Order.OrbitCardID != 51001 || res3.Order.CardRechargedAmount != "10.00" {
+		t.Fatalf("3rd sticky renewal unexpected: err=%v order=%+v", err, res3)
+	}
+
+	var c1 model.CardPoolItem
+	redeemSvc.db.Where("orbit_card_id = ?", 51001).First(&c1)
+	if c1.Status != "consumed" || c1.UsageCount != 3 {
+		t.Fatalf("expected #51001 consumed after 3 charges, got status=%s usage=%d", c1.Status, c1.UsageCount)
+	}
+
+	// 4th charge: charlie@example.com -> #51001 is consumed, must allocate #51002!
+	res4, err := redeemSvc.SubmitRedemption(ctx, SubmitRedeemInput{
+		ProductID:   prod.ID,
+		CDKCode:     cdks[3].Code,
+		SessionJSON: json.RawMessage(`{"user":{"email":"charlie@example.com"},"accessToken":"tok4"}`),
+	}, "127.0.0.1")
+	if err != nil || res4.Order.OrbitCardID != 51002 {
+		t.Fatalf("4th charge expected card #51002, got err=%v order=%+v", err, res4)
+	}
+	if len(rechargeAmounts) != 2 || rechargeAmounts[0] != "11.35" || rechargeAmounts[1] != "10.00" {
+		t.Fatalf("unexpected recharge amounts: %v", rechargeAmounts)
+	}
+}

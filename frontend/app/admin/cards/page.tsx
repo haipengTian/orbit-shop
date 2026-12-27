@@ -27,7 +27,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -203,18 +202,19 @@ export default function AdminCardsPage() {
   const [openCardDialog, setOpenCardDialog] = useState(false);
   const [orbitProducts, setOrbitProducts] = useState<OrbitProductCode[]>([]);
   const [newProductCode, setNewProductCode] = useState("");
-  const [newAmount, setNewAmount] = useState("25.00");
-  const [newSingleUse, setNewSingleUse] = useState(true);
+  const [newAmount, setNewAmount] = useState("20.00");
+  const [newMaxUsage, setNewMaxUsage] = useState("3");
   const [newNote, setNewNote] = useState("");
   const [opening, setOpening] = useState(false);
 
-  // Manual Add Pool Dialog
+  // Manual Add / Edit Pool Dialog
   const [poolDialog, setPoolDialog] = useState(false);
+  const [editingPoolId, setEditingPoolId] = useState<number | null>(null);
   const [poolCardId, setPoolCardId] = useState("");
   const [poolProdCode, setPoolProdCode] = useState("");
   const [poolMasked, setPoolMasked] = useState("");
-  const [poolSingleUse, setPoolSingleUse] = useState(true);
-  const [poolMaxUsage, setPoolMaxUsage] = useState("1");
+  const [poolMaxUsage, setPoolMaxUsage] = useState("3");
+  const [poolNote, setPoolNote] = useState("");
 
   // Card Detail / Fund Dialog
   const [detailDialog, setDetailDialog] = useState<{
@@ -299,6 +299,7 @@ export default function AdminCardsPage() {
       toast.error("请填写产品码和首充金额");
       return;
     }
+    const maxUse = Math.max(1, Number(newMaxUsage) || 3);
     setOpening(true);
     try {
       const res = await apiRequest<CardOpenOrder>("/api/v1/admin/orbit/cards", {
@@ -306,12 +307,13 @@ export default function AdminCardsPage() {
         body: JSON.stringify({
           product_code: newProductCode.trim(),
           amount: newAmount.trim(),
-          single_use: newSingleUse,
+          single_use: maxUse === 1,
+          max_usage: maxUse,
           note: newNote.trim(),
         }),
       });
       if (res.status === "success") {
-        toast.success(`开卡成功！卡 ID：${res.orbit_card_id}（已自动入池）`);
+        toast.success(`开卡成功！卡 ID：${res.orbit_card_id}（已自动入池，上限 ${maxUse} 次）`);
       } else {
         toast.info(`已提交异步开卡单 ${res.local_order_no}，后台 Worker 正在对账`);
       }
@@ -393,19 +395,60 @@ export default function AdminCardsPage() {
           orbit_card_id: cid,
           product_code: card.product_code || "",
           masked_card_no: card.card_number_masked || card.masked_card_number || card.card_number || "",
-          single_use: true,
-          max_usage: 1,
-          note: "从卡列表一键入池",
+          single_use: false,
+          max_usage: 3,
+          note: "从卡列表一键入池（默认一卡3充）",
         }),
       });
-      toast.success(`卡 #${cid} 已加入自动化卡池`);
+      toast.success(`卡 #${cid} 已加入卡池（默认一卡 3 充，可在卡池页随时调整）`);
       loadPool();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "入池失败");
     }
   }
 
+  function openAddPoolModal() {
+    setEditingPoolId(null);
+    setPoolCardId("");
+    setPoolProdCode("");
+    setPoolMasked("");
+    setPoolMaxUsage("3");
+    setPoolNote("");
+    setPoolDialog(true);
+  }
+
+  function openEditPoolModal(item: CardPoolItem) {
+    setEditingPoolId(item.id);
+    setPoolCardId(String(item.orbit_card_id));
+    setPoolProdCode(item.product_code || "");
+    setPoolMasked(item.masked_card_no || "");
+    setPoolMaxUsage(String(item.max_usage || 3));
+    setPoolNote(item.note || "");
+    setPoolDialog(true);
+  }
+
   async function submitManualPool() {
+    const maxUse = Math.max(1, Number(poolMaxUsage) || 3);
+    if (editingPoolId) {
+      try {
+        await apiRequest(`/api/v1/admin/card-pool/${editingPoolId}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            product_code: poolProdCode.trim(),
+            masked_card_no: poolMasked.trim(),
+            max_usage: maxUse,
+            note: poolNote.trim(),
+          }),
+        });
+        toast.success(`已更新卡池配置（上限一卡 ${maxUse} 充）`);
+        setPoolDialog(false);
+        setEditingPoolId(null);
+        loadPool();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "更新失败");
+      }
+      return;
+    }
     const cid = Number(poolCardId);
     if (!cid || cid <= 0) {
       toast.error("请输入有效的 Orbitcard 数字卡 ID");
@@ -418,11 +461,12 @@ export default function AdminCardsPage() {
           orbit_card_id: cid,
           product_code: poolProdCode.trim(),
           masked_card_no: poolMasked.trim(),
-          single_use: poolSingleUse,
-          max_usage: Number(poolMaxUsage) || 1,
+          single_use: maxUse === 1,
+          max_usage: maxUse,
+          note: poolNote.trim(),
         }),
       });
-      toast.success("已加入本地卡池");
+      toast.success(`已加入本地卡池（上限一卡 ${maxUse} 充）`);
       setPoolDialog(false);
       setPoolCardId("");
       loadPool();
@@ -444,7 +488,7 @@ export default function AdminCardsPage() {
         description="实时管理 Orbitcard 虚拟卡（开卡、审计查卡密、充退、冻解、删卡）以及 CDK 自动兑换专用卡池"
         actions={
           <>
-            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setPoolDialog(true)}>
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={openAddPoolModal}>
               <Database className="size-3.5 mr-1.5" />
               手动入池
             </Button>
@@ -657,7 +701,7 @@ export default function AdminCardsPage() {
                 <TableHead className="px-4 text-xs">已用 / 上限</TableHead>
                 <TableHead className="px-4 text-xs">状态</TableHead>
                 <TableHead className="px-4 text-xs">锁定订单</TableHead>
-                <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-24">操作</TableHead>
+                <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-32">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -669,7 +713,7 @@ export default function AdminCardsPage() {
                       title="自动化卡池为空"
                       description="用户兑换 CDK 时将优先从此池中按行锁自动取卡；也可在商品配置中启用不足时自动开卡。"
                       action={
-                        <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setPoolDialog(true)}>
+                        <Button size="sm" variant="outline" className="h-8 text-xs" onClick={openAddPoolModal}>
                           手动添加卡 ID 入池
                         </Button>
                       }
@@ -683,7 +727,7 @@ export default function AdminCardsPage() {
                     <TableCell className="px-4 py-2.5 font-mono text-xs">{item.product_code || "通用卡"}</TableCell>
                     <TableCell className="px-4 py-2.5 font-mono text-xs">{item.masked_card_no || "-"}</TableCell>
                     <TableCell className="px-4 py-2.5 text-xs">
-                      {item.single_use ? "一卡一充" : "可多次复用"}
+                      {item.max_usage === 1 ? "一卡一充" : `一卡 ${item.max_usage} 充`}
                     </TableCell>
                     <TableCell className="px-4 py-2.5 font-mono text-xs tabular-nums">
                       {item.usage_count} / {item.max_usage}
@@ -695,14 +739,24 @@ export default function AdminCardsPage() {
                       {item.locked_by_order_no || "-"}
                     </TableCell>
                     <DataTableActionCell>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive h-7 text-xs"
-                        onClick={() => removePoolItem(item.id)}
-                      >
-                        移出
-                      </Button>
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs px-2"
+                          onClick={() => openEditPoolModal(item)}
+                        >
+                          调整
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive h-7 text-xs px-2"
+                          onClick={() => removePoolItem(item.id)}
+                        >
+                          移出
+                        </Button>
+                      </div>
                     </DataTableActionCell>
                   </TableRow>
                 ))
@@ -893,9 +947,32 @@ export default function AdminCardsPage() {
               <Label className="text-xs">首充金额 (十进制字符串)</Label>
               <Input value={newAmount} onChange={(e) => setNewAmount(e.target.value)} placeholder="25.00" />
             </div>
-            <div className="flex items-center justify-between rounded-lg border px-3 py-2.5">
-              <Label className="text-xs">一卡一充（入池后限使用 1 次）</Label>
-              <Switch checked={newSingleUse} onCheckedChange={setNewSingleUse} />
+            <div className="space-y-1.5">
+              <Label className="text-xs">入池最大充值次数（默认一卡 3 充）</Label>
+              <Input
+                type="number"
+                min={1}
+                max={999}
+                value={newMaxUsage}
+                onChange={(e) => setNewMaxUsage(e.target.value)}
+                placeholder="3"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 3, 5, 10].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setNewMaxUsage(String(preset))}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono border transition-colors cursor-pointer ${
+                      Number(newMaxUsage) === preset
+                        ? "border-primary bg-primary/10 text-primary font-semibold"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {preset === 1 ? "一卡 1 充" : preset === 3 ? "一卡 3 充 (默认)" : `一卡 ${preset} 充`}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">备注</Label>
@@ -913,46 +990,77 @@ export default function AdminCardsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Manual Pool Modal */}
-      <Dialog open={poolDialog} onOpenChange={setPoolDialog}>
+      {/* Manual Pool Add / Edit Modal */}
+      <Dialog
+        open={poolDialog}
+        onOpenChange={(open) => {
+          setPoolDialog(open);
+          if (!open) setEditingPoolId(null);
+        }}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>手动将已有卡加入卡池</DialogTitle>
-            <DialogDescription>填写 Orbitcard 平台数字卡 ID（非 16 位卡号）</DialogDescription>
+            <DialogTitle>{editingPoolId ? `调整卡池配置 #${poolCardId}` : "手动将已有卡加入卡池"}</DialogTitle>
+            <DialogDescription>
+              {editingPoolId
+                ? "调大最大充值次数后，若原状态为已耗尽将自动恢复为可用"
+                : "填写 Orbitcard 平台数字卡 ID（非 16 位卡号），默认一卡三充"}
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label className="text-xs">Orbitcard 卡 ID</Label>
-              <Input value={poolCardId} onChange={(e) => setPoolCardId(e.target.value)} placeholder="如 42001" />
+              <Input
+                value={poolCardId}
+                onChange={(e) => setPoolCardId(e.target.value)}
+                disabled={Boolean(editingPoolId)}
+                placeholder="如 21228157"
+              />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">卡产品码（可选，用于按商品匹配）</Label>
-              <Input value={poolProdCode} onChange={(e) => setPoolProdCode(e.target.value)} placeholder="留空表示通用卡" />
+              <Input value={poolProdCode} onChange={(e) => setPoolProdCode(e.target.value)} placeholder="如 OC446619，留空表示通用卡" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">脱敏卡号（仅用于展示）</Label>
-              <Input value={poolMasked} onChange={(e) => setPoolMasked(e.target.value)} placeholder="5370****8899" />
+              <Input value={poolMasked} onChange={(e) => setPoolMasked(e.target.value)} placeholder="446619******4204" />
             </div>
-            <div className="flex items-center justify-between rounded-lg border px-3 py-2.5">
-              <Label className="text-xs">一卡一充模式</Label>
-              <Switch
-                checked={poolSingleUse}
-                onCheckedChange={(v) => {
-                  setPoolSingleUse(v);
-                  setPoolMaxUsage(v ? "1" : "50");
-                }}
+            <div className="space-y-1.5">
+              <Label className="text-xs">每卡最大充值次数（默认 3 次）</Label>
+              <Input
+                type="number"
+                min={1}
+                max={999}
+                value={poolMaxUsage}
+                onChange={(e) => setPoolMaxUsage(e.target.value)}
               />
-            </div>
-            {!poolSingleUse && (
-              <div className="space-y-1.5">
-                <Label className="text-xs">最大可复用次数</Label>
-                <Input value={poolMaxUsage} onChange={(e) => setPoolMaxUsage(e.target.value)} />
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 3, 5, 10].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setPoolMaxUsage(String(preset))}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-mono border transition-colors cursor-pointer ${
+                      Number(poolMaxUsage) === preset
+                        ? "border-primary bg-primary/10 text-primary font-semibold"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {preset === 1 ? "一卡 1 充" : preset === 3 ? "一卡 3 充 (默认)" : `一卡 ${preset} 充`}
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">备注</Label>
+              <Input value={poolNote} onChange={(e) => setPoolNote(e.target.value)} placeholder="可选备注" />
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setPoolDialog(false)}>取消</Button>
-            <Button size="sm" onClick={submitManualPool}>加入卡池</Button>
+            <Button size="sm" onClick={submitManualPool}>
+              {editingPoolId ? "保存调整" : "加入卡池"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

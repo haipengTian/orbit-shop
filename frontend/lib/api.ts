@@ -67,7 +67,12 @@ export interface Product {
   card_mode: string;
   orbit_product_code: string;
   initial_card_amount: string;
+  required_card_balance: string;
   single_use_card: boolean;
+  card_max_usage: number;
+  auto_recharge_card: boolean;
+  min_recharge_amount: string;
+  reuse_account_card: boolean;
   max_service_fee: string;
   stock_mode: string;
   cdk_prefix: string;
@@ -114,6 +119,7 @@ export interface RedemptionOrder {
   plan_type: string;
   payment_region: string;
   orbit_card_id: number;
+  card_recharged_amount?: string;
   orbit_task_no: string;
   target_email: string;
   status: string;

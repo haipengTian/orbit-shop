@@ -129,7 +129,7 @@ export default function AdminRedemptionsPage() {
             <div className="relative w-full sm:w-72">
               <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
               <Input
-                placeholder="搜索单号 / CDK / 目标邮箱 / Orbit单号..."
+                placeholder="搜索单号 / CDK / 目标邮箱 / 卡 ID / Orbit单号..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="h-8 pl-8 text-xs"
@@ -194,7 +194,12 @@ export default function AdminRedemptionsPage() {
                       <span className="ml-1.5 text-muted-foreground">{r.payment_region || "默认"}</span>
                     </TableCell>
                     <TableCell className="px-4 py-2.5 font-mono text-xs">
-                      {r.orbit_card_id > 0 ? `#${r.orbit_card_id}` : "-"}
+                      <div>{r.orbit_card_id > 0 ? `#${r.orbit_card_id}` : "-"}</div>
+                      {r.card_recharged_amount && (
+                        <div className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-0.5">
+                          自动补充 ${r.card_recharged_amount}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="px-4 py-2.5 text-xs">
                       <StatusBadge status={r.status} />

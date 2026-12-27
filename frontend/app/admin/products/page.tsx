@@ -42,6 +42,14 @@ interface OrbitPlan {
   service_fee: string;
 }
 
+interface OrbitCardProductOption {
+  product_code: string;
+  bin: string;
+  network: string;
+  min_initial_amount: string;
+  min_retained_balance: string;
+}
+
 const emptyProduct: Partial<Product> = {
   title: "",
   subtitle: "",
@@ -58,8 +66,13 @@ const emptyProduct: Partial<Product> = {
   original_price_cny: "145.00",
   card_mode: "pool_or_create",
   orbit_product_code: "",
-  initial_card_amount: "22.00",
-  single_use_card: true,
+  initial_card_amount: "20.00",
+  required_card_balance: "16.00",
+  single_use_card: false,
+  card_max_usage: 3,
+  auto_recharge_card: true,
+  min_recharge_amount: "10.00",
+  reuse_account_card: true,
   max_service_fee: "1.00",
   stock_mode: "pool",
   cdk_prefix: "ORB",
@@ -74,6 +87,7 @@ const emptyProduct: Partial<Product> = {
 export default function AdminProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [orbitPlans, setOrbitPlans] = useState<OrbitPlan[]>([]);
+  const [orbitCardProducts, setOrbitCardProducts] = useState<OrbitCardProductOption[]>([]);
   const [regions, setRegions] = useState<{ code: string; default: boolean }[]>([]);
   const [editing, setEditing] = useState<Partial<Product> | null>(null);
   const [saving, setSaving] = useState(false);
@@ -93,13 +107,23 @@ export default function AdminProductsPage() {
 
   async function syncOrbitPlans() {
     try {
-      const res = await apiRequest<{ plans?: OrbitPlan[] }>(
-        "/api/v1/admin/orbit/subscription-plans?service_code=all"
-      );
-      setOrbitPlans(res.plans || []);
-      toast.success(`已同步 ${res.plans?.length || 0} 个可用上游套餐`);
+      const [planRes, cardProdRes] = await Promise.allSettled([
+        apiRequest<{ plans?: OrbitPlan[] }>(
+          "/api/v1/admin/orbit/subscription-plans?service_code=all"
+        ),
+        apiRequest<{ list?: OrbitCardProductOption[] }>("/api/v1/admin/orbit/products"),
+      ]);
+      if (planRes.status === "fulfilled") {
+        setOrbitPlans(planRes.value.plans || []);
+      }
+      if (cardProdRes.status === "fulfilled") {
+        setOrbitCardProducts(cardProdRes.value.list || []);
+      }
+      const planCount = planRes.status === "fulfilled" ? planRes.value.plans?.length || 0 : 0;
+      const cardCount = cardProdRes.status === "fulfilled" ? cardProdRes.value.list?.length || 0 : 0;
+      toast.success(`已同步 ${planCount} 个上游套餐与 ${cardCount} 个开卡产品码`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "拉取 Orbitcard 套餐失败");
+      toast.error(err instanceof Error ? err.message : "拉取 Orbitcard 配置失败");
     }
   }
 
@@ -203,14 +227,18 @@ export default function AdminProductsPage() {
                   <div className="text-[11px] text-muted-foreground">地区：{p.payment_region || "默认"}</div>
                 </TableCell>
                 <TableCell className="px-4 py-3 text-xs">
-                  <Badge variant="outline" className="text-[11px] font-normal">
-                    {cardModeLabel(p.card_mode)}
-                  </Badge>
-                  {p.orbit_product_code && (
-                    <div className="text-[11px] text-muted-foreground mt-0.5 font-mono">
-                      {p.orbit_product_code} (${p.initial_card_amount})
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Badge variant="outline" className="text-[11px] font-normal">
+                      {cardModeLabel(p.card_mode)}
+                    </Badge>
+                    <Badge variant="secondary" className="text-[11px] font-mono font-normal">
+                      一卡 {p.card_max_usage || 3} 充
+                    </Badge>
+                  </div>
+                  <div className="text-[11px] text-muted-foreground mt-1 font-mono">
+                    {p.orbit_product_code ? `${p.orbit_product_code} ($${p.initial_card_amount || "-"})` : "未设自动开卡码"}
+                    {p.auto_recharge_card ? ` · 自动补充≥$${p.min_recharge_amount || "0"}` : ""}
+                  </div>
                 </TableCell>
                 <TableCell className="px-4 py-3 font-mono text-xs tabular-nums">
                   <span>{p.stock_mode === "auto_generate" ? "自动生成" : p.available_stock ?? 0}</span>
@@ -389,20 +417,148 @@ export default function AdminProductsPage() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">自动开卡产品码 (orbit_product_code)</Label>
-                <Input
-                  value={editing.orbit_product_code || ""}
-                  onChange={(e) => setEditing({ ...editing, orbit_product_code: e.target.value })}
-                  placeholder="如 YK537SAVE"
-                />
+                <Label className="text-xs flex items-center justify-between">
+                  <span>自动开卡产品码 (orbit_product_code)</span>
+                  <button
+                    type="button"
+                    className="text-[11px] text-primary underline cursor-pointer"
+                    onClick={syncOrbitPlans}
+                  >
+                    拉取卡产品
+                  </button>
+                </Label>
+                {orbitCardProducts.length > 0 ? (
+                  <Select
+                    value={editing.orbit_product_code || "__empty"}
+                    onValueChange={(v) => {
+                      const code = v === "__empty" ? "" : v;
+                      const picked = orbitCardProducts.find((c) => c.product_code === code);
+                      setEditing({
+                        ...editing,
+                        orbit_product_code: code,
+                        initial_card_amount:
+                          picked?.min_initial_amount && !editing.initial_card_amount
+                            ? picked.min_initial_amount
+                            : editing.initial_card_amount,
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="w-full h-9 text-xs">
+                      <SelectValue placeholder="选择开卡产品码" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__empty">不限 / 留空</SelectItem>
+                      {orbitCardProducts.map((cp) => (
+                        <SelectItem key={cp.product_code} value={cp.product_code}>
+                          {cp.product_code} · BIN {cp.bin} · {cp.network} (首充≥${Number(cp.min_initial_amount || 0).toFixed(0)})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    value={editing.orbit_product_code || ""}
+                    onChange={(e) => setEditing({ ...editing, orbit_product_code: e.target.value })}
+                    placeholder="如 OC446619"
+                  />
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">自动开卡首充金额 (USD)</Label>
                 <Input
                   value={editing.initial_card_amount || ""}
                   onChange={(e) => setEditing({ ...editing, initial_card_amount: e.target.value })}
-                  placeholder="22.00"
+                  placeholder="20.00"
                 />
+              </div>
+
+              {/* Card Reuse & Auto Top-Up Section */}
+              <div className="sm:col-span-2 rounded-xl border border-border/70 bg-muted/25 p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-xs font-medium text-foreground">一卡多充与自动补差充值策略</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      默认一卡三充；复用旧卡余额不足时自动从 Orbitcard 钱包按最低充值门槛补足
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">每卡最大充值次数</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={editing.card_max_usage ?? 3}
+                      onChange={(e) => {
+                        const n = Math.max(1, Number(e.target.value) || 1);
+                        setEditing({ ...editing, card_max_usage: n, single_use_card: n === 1 });
+                      }}
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {[1, 3, 5, 10].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setEditing({ ...editing, card_max_usage: preset, single_use_card: preset === 1 })
+                          }
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer ${
+                            (editing.card_max_usage ?? 3) === preset
+                              ? "border-primary bg-primary/10 text-primary font-semibold"
+                              : "border-border bg-background text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {preset === 3 ? "3次(默认)" : `${preset}次`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">单次订阅所需卡内余额 (USD)</Label>
+                    <Input
+                      value={editing.required_card_balance || ""}
+                      onChange={(e) => setEditing({ ...editing, required_card_balance: e.target.value })}
+                      placeholder="如 16.00（留空取首充额）"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      复用卡余额低于此值+留存额时触发补差
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">自动充卡最低单笔额 (USD)</Label>
+                    <Input
+                      value={editing.min_recharge_amount || ""}
+                      onChange={(e) => setEditing({ ...editing, min_recharge_amount: e.target.value })}
+                      placeholder="10.00"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      实充 = max(差额, 最低额)
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="flex items-center justify-between rounded-lg border bg-background px-3 py-2">
+                    <div>
+                      <Label className="text-xs">余额不足自动从钱包补差</Label>
+                      <div className="text-[10px] text-muted-foreground">复用卡余额不够时自动调用 rechargeCard</div>
+                    </div>
+                    <Switch
+                      checked={editing.auto_recharge_card ?? true}
+                      onCheckedChange={(v) => setEditing({ ...editing, auto_recharge_card: v })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg border bg-background px-3 py-2">
+                    <div>
+                      <Label className="text-xs">同邮箱续费优先复用原卡</Label>
+                      <div className="text-[10px] text-muted-foreground">按目标邮箱匹配历史成功绑定卡</div>
+                    </div>
+                    <Switch
+                      checked={editing.reuse_account_card ?? true}
+                      onCheckedChange={(v) => setEditing({ ...editing, reuse_account_card: v })}
+                    />
+                  </div>
+                </div>
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">最高可接受服务费 (USDT)</Label>
