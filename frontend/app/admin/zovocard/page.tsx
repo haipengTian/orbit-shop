@@ -1127,12 +1127,16 @@ export default function AdminZovoCardPage() {
       .replace(/^opencode\s+/i, "")
       .slice(0, 14);
 
+    const cleanTitle = row.label.toLowerCase().startsWith(meta.name.split(" ")[0].toLowerCase())
+      ? `${row.label} 自助直充`
+      : `${meta.name} ${row.label} 自助直充`;
+
     setPublishingKey(row.id);
     try {
       await apiRequest("/api/v1/admin/products", {
         method: "POST",
         body: JSON.stringify({
-          title: `${meta.name} ${row.label} 自助直充`,
+          title: cleanTitle,
           subtitle: `ZovoCard 官方直充通道 · 付款秒发卡密 · 极速激活本人账号`,
           slug: `zovo-${row.product}-${row.planKey}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-"),
           category: meta.category,
@@ -1595,7 +1599,7 @@ export default function AdminZovoCardPage() {
                 <TableHead className="px-4 text-xs">产品码 / 发行地</TableHead>
                 <TableHead className="px-4 text-xs">状态</TableHead>
                 <TableHead className="px-4 text-xs">可用余额</TableHead>
-                <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-52">操作</TableHead>
+                <TableHead className="sticky right-0 z-20 bg-muted px-4 text-center text-xs w-52 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)]">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1677,7 +1681,7 @@ export default function AdminZovoCardPage() {
                   <TableHead className="px-4 text-xs">已用 / 上限</TableHead>
                   <TableHead className="px-4 text-xs">状态</TableHead>
                   <TableHead className="px-4 text-xs">锁定订单 / 备注</TableHead>
-                  <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-28">操作</TableHead>
+                  <TableHead className="sticky right-0 z-20 bg-muted px-4 text-center text-xs w-28 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)]">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1862,7 +1866,7 @@ export default function AdminZovoCardPage() {
                 <TableHead className="px-4 text-xs">真实成本价（套餐+开卡摊销+操作费）</TableHead>
                 <TableHead className="px-4 text-xs w-36">上架售价 (CNY)</TableHead>
                 <TableHead className="px-4 text-xs">单笔预估盈利</TableHead>
-                <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-32">操作</TableHead>
+                <TableHead className="sticky right-0 z-20 bg-muted px-4 text-center text-xs w-32 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)]">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -2123,7 +2127,7 @@ export default function AdminZovoCardPage() {
                   <TableHead className="px-4 text-xs">原始代理 (HTTP/SOCKS5)</TableHead>
                   <TableHead className="px-4 text-xs">推荐中转代理</TableHead>
                   <TableHead className="px-4 text-xs">到期时间</TableHead>
-                  <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-36">操作</TableHead>
+                  <TableHead className="sticky right-0 z-20 bg-muted px-4 text-center text-xs w-36 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)]">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -2196,7 +2200,7 @@ export default function AdminZovoCardPage() {
                   <TableHead className="px-4 text-xs">成本价 (USD / CNY)</TableHead>
                   <TableHead className="px-4 text-xs w-36">上架售价 (CNY)</TableHead>
                   <TableHead className="px-4 text-xs">单笔预估盈利</TableHead>
-                  <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-32">操作</TableHead>
+                  <TableHead className="sticky right-0 z-20 bg-muted px-4 text-center text-xs w-32 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)]">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

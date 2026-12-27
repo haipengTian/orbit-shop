@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Plus, Pencil, Trash2, Sparkles, RefreshCw, Package } from "lucide-react";
+import { Plus, Pencil, Trash2, Sparkles, RefreshCw, Package, Calculator } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest, Product } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -42,12 +42,40 @@ interface OrbitPlan {
   service_fee: string;
 }
 
+interface OrbitGPTPlanPrice {
+  id: string;
+  name: string;
+  price: string;
+  currency: string;
+}
+
 interface OrbitCardProductOption {
   product_code: string;
   bin: string;
   network: string;
   min_initial_amount: string;
   min_retained_balance: string;
+  open_card_fee?: string;
+  gpt_plan_prices?: OrbitGPTPlanPrice[];
+}
+
+interface RegionalGPTPrice {
+  country_code: string;
+  currency: string;
+  plan: string;
+  amount: number;
+  usd_amount?: number;
+  card_price?: { bin: string; usd_amount: number };
+}
+
+function normalizeOrbitToPricingKey(planType?: string): string {
+  const s = (planType || "").toLowerCase().trim();
+  if (s === "gpt-plus" || s === "plus" || s === "plus_auto") return "plus";
+  if (s === "gpt-pro-5x" || s === "pro_5x" || s === "gpt-pro-100" || s === "5x") return "pro_5x";
+  if (s === "gpt-pro-20x" || s === "pro_20x" || s === "20x") return "pro_20x";
+  if (s === "gpt-pro-50x" || s === "pro_50x" || s === "gpt-pro-500" || s === "50x") return "pro_50x";
+  if (s === "gpt-go" || s === "go") return "go";
+  return s;
 }
 
 const emptyProduct: Partial<Product> = {
@@ -96,6 +124,12 @@ export default function AdminProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [orbitPlans, setOrbitPlans] = useState<OrbitPlan[]>([]);
   const [orbitCardProducts, setOrbitCardProducts] = useState<OrbitCardProductOption[]>([]);
+  const [regionalPrices, setRegionalPrices] = useState<RegionalGPTPrice[]>([]);
+  const [orbitOpenFeeUSD, setOrbitOpenFeeUSD] = useState("2.00");
+  const [orbitRechargeFeePct, setOrbitRechargeFeePct] = useState("0");
+  const [usdCnyRate, setUsdCnyRate] = useState("7.20");
+  const [fxSourceNote, setFxSourceNote] = useState("");
+  const [calculatingAll, setCalculatingAll] = useState(false);
   const [regions, setRegions] = useState<{ code: string; default: boolean }[]>([]);
   const [editing, setEditing] = useState<Partial<Product> | null>(null);
   const [saving, setSaving] = useState(false);
@@ -112,9 +146,173 @@ export default function AdminProductsPage() {
     }
   }, []);
 
+  const loadCostContext = useCallback(async (overwriteRate = false) => {
+    const [planRes, cardProdRes, fxRes, catRes] = await Promise.allSettled([
+      apiRequest<{ plans?: OrbitPlan[] }>("/api/v1/admin/orbit/subscription-plans?service_code=all"),
+      apiRequest<{ list?: OrbitCardProductOption[] }>("/api/v1/admin/orbit/products"),
+      apiRequest<{ pricing?: { prices?: RegionalGPTPrice[] } }>("/api/v1/admin/zovo/pricing-fx"),
+      apiRequest<{ usd_cny?: { rate?: number; source?: string } }>("/api/v1/admin/zovo/direct/catalog"),
+    ]);
+
+    let loadedPlans: OrbitPlan[] = [];
+    let loadedCardProds: OrbitCardProductOption[] = [];
+    let loadedPrices: RegionalGPTPrice[] = [];
+    let liveRate = 0;
+
+    if (planRes.status === "fulfilled") {
+      loadedPlans = planRes.value.plans || [];
+      setOrbitPlans(loadedPlans);
+    }
+    if (cardProdRes.status === "fulfilled") {
+      loadedCardProds = cardProdRes.value.list || [];
+      setOrbitCardProducts(loadedCardProds);
+      const withFee = loadedCardProds.find((c) => Number(c.open_card_fee || 0) > 0);
+      if (withFee?.open_card_fee) {
+        setOrbitOpenFeeUSD(Number(withFee.open_card_fee).toFixed(2));
+      }
+    }
+    if (fxRes.status === "fulfilled" && fxRes.value.pricing?.prices?.length) {
+      loadedPrices = fxRes.value.pricing.prices;
+      setRegionalPrices(loadedPrices);
+    }
+    if (catRes.status === "fulfilled" && catRes.value.usd_cny?.rate && catRes.value.usd_cny.rate > 1) {
+      liveRate = catRes.value.usd_cny.rate;
+      if (overwriteRate) {
+        setUsdCnyRate(liveRate.toFixed(3));
+      }
+      setFxSourceNote(catRes.value.usd_cny.source || "实时汇率");
+    }
+
+    return { loadedPlans, loadedCardProds, loadedPrices, liveRate };
+  }, []);
+
   useEffect(() => {
     loadProducts();
-  }, [loadProducts]);
+    loadCostContext(true);
+  }, [loadProducts, loadCostContext]);
+
+  function estimateProductCostCNY(
+    p: Partial<Product>,
+    plansData: OrbitPlan[],
+    cardProdsData: OrbitCardProductOption[],
+    pricesData: RegionalGPTPrice[],
+    rateCNY: number
+  ): { costCNY: string; breakdown: string } | null {
+    const planKey = normalizeOrbitToPricingKey(p.plan_type);
+    const region = (p.payment_region || "PH").toUpperCase();
+    const maxUses = Math.max(1, Number(p.card_max_usage || 3));
+    const rechargeRate = Math.max(0, Number(orbitRechargeFeePct) || 0) / 100;
+
+    // 1. Determine base plan USD price
+    let planUSD = 0;
+    let openFeeUSD = Math.max(0, Number(orbitOpenFeeUSD) || 0);
+
+    // Try Orbitcard card product's own gpt_plan_prices first
+    const matchedCard =
+      cardProdsData.find((c) => p.orbit_product_code && c.product_code === p.orbit_product_code) ||
+      cardProdsData[0];
+    if (matchedCard?.open_card_fee && Number(matchedCard.open_card_fee) > 0) {
+      openFeeUSD = Number(matchedCard.open_card_fee);
+    }
+    if (matchedCard?.gpt_plan_prices?.length) {
+      const gp = matchedCard.gpt_plan_prices.find((g) => {
+        const gid = normalizeOrbitToPricingKey(g.id);
+        const gname = (g.name || "").toLowerCase();
+        return (
+          gid === planKey ||
+          (planKey === "plus" && gname.includes("plus")) ||
+          (planKey === "pro_5x" && (gname.includes("5x") || gname.includes("100"))) ||
+          (planKey === "pro_20x" && gname.includes("20x")) ||
+          (planKey === "pro_50x" && (gname.includes("50x") || gname.includes("500")))
+        );
+      });
+      if (gp && Number(gp.price) > 0) {
+        planUSD = Number(gp.price);
+      }
+    }
+
+    // Fallback to live regional GPT price (e.g. PH / CL / EG / US)
+    if (planUSD <= 0 && pricesData.length > 0) {
+      const exactRegion = pricesData.find(
+        (r) => r.plan === planKey && r.country_code.toUpperCase() === region
+      );
+      if (exactRegion) {
+        planUSD = exactRegion.card_price?.usd_amount ?? exactRegion.usd_amount ?? 0;
+      }
+      if (planUSD <= 0) {
+        const cheapest = pricesData
+          .filter((r) => r.plan === planKey && (r.card_price?.usd_amount ?? r.usd_amount ?? 0) > 0)
+          .sort(
+            (a, b) =>
+              (a.card_price?.usd_amount ?? a.usd_amount ?? 9999) -
+              (b.card_price?.usd_amount ?? b.usd_amount ?? 9999)
+          )[0];
+        if (cheapest) {
+          planUSD = cheapest.card_price?.usd_amount ?? cheapest.usd_amount ?? 0;
+        }
+      }
+    }
+
+    // Final fallback to required_card_balance if configured
+    if (planUSD <= 0 && Number(p.required_card_balance || 0) > 0) {
+      planUSD = Number(p.required_card_balance);
+    }
+    if (planUSD <= 0) return null;
+
+    // 2. Service fee from Orbitcard subscription-plans (fallback 0.15)
+    const matchedPlan = plansData.find(
+      (pl) => pl.type === p.plan_type || normalizeOrbitToPricingKey(pl.type) === planKey
+    );
+    const serviceFeeUSD = matchedPlan ? Number(matchedPlan.service_fee || 0) : 0.15;
+
+    // 3. Exact formula: planUSD + (openFee / maxUses) + planUSD * rechargeRate + serviceFee
+    const amortizedOpen = openFeeUSD / maxUses;
+    const rechargeFee = planUSD * rechargeRate;
+    const totalUSD = planUSD + amortizedOpen + rechargeFee + serviceFeeUSD;
+    const totalCNY = totalUSD * rateCNY;
+
+    return {
+      costCNY: totalCNY.toFixed(2),
+      breakdown: `套餐 $${planUSD.toFixed(2)} + 开卡摊销 $${amortizedOpen.toFixed(2)} (${openFeeUSD.toFixed(2)}÷${maxUses})${rechargeFee > 0 ? ` + 充费 $${rechargeFee.toFixed(2)}` : ""} + 服务费 $${serviceFeeUSD.toFixed(2)} = $${totalUSD.toFixed(2)} × ${rateCNY.toFixed(3)} = ¥${totalCNY.toFixed(2)}`,
+    };
+  }
+
+  async function batchRecalculateOrbitCosts() {
+    setCalculatingAll(true);
+    try {
+      const ctx = await loadCostContext(false);
+      const effectiveRate = Math.max(1, Number(usdCnyRate) || ctx.liveRate || 7.2);
+      const targets = products.filter(
+        (p) => (p.upstream_provider || "orbitcard") === "orbitcard" && p.fulfillment_type !== "proxy_ip"
+      );
+      if (targets.length === 0) {
+        toast.info("当前没有 Orbitcard 商品需要核算");
+        return;
+      }
+      let updated = 0;
+      for (const p of targets) {
+        const est = estimateProductCostCNY(
+          p,
+          ctx.loadedPlans,
+          ctx.loadedCardProds,
+          ctx.loadedPrices,
+          effectiveRate
+        );
+        if (!est) continue;
+        await apiRequest(`/api/v1/admin/products/${p.id}`, {
+          method: "PUT",
+          body: JSON.stringify({ ...p, cost_cny: est.costCNY }),
+        });
+        updated++;
+      }
+      toast.success(`已为 ${updated} 个 Orbitcard 商品自动核算并写入成本价与盈利`);
+      loadProducts();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "自动核算 Orbitcard 成本失败");
+    } finally {
+      setCalculatingAll(false);
+    }
+  }
 
   async function syncOrbitPlans() {
     try {
@@ -222,7 +420,53 @@ export default function AdminProductsPage() {
         }
       />
 
-      <DataTableFrame>
+      {/* Orbitcard Cost Auto-Calculation Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-foreground">Orbitcard 成本核算参数：</span>
+          <span className="text-muted-foreground">开卡费 $</span>
+          <Input
+            type="number"
+            step="0.1"
+            value={orbitOpenFeeUSD}
+            onChange={(e) => setOrbitOpenFeeUSD(e.target.value)}
+            className="h-7 w-16 px-1.5 font-mono text-xs bg-background"
+          />
+          <span className="text-muted-foreground">充卡费</span>
+          <Input
+            type="number"
+            step="0.1"
+            value={orbitRechargeFeePct}
+            onChange={(e) => setOrbitRechargeFeePct(e.target.value)}
+            className="h-7 w-14 px-1.5 font-mono text-xs bg-background"
+          />
+          <span className="text-muted-foreground">% · 1U=¥</span>
+          <Input
+            type="number"
+            step="0.01"
+            value={usdCnyRate}
+            onChange={(e) => setUsdCnyRate(e.target.value)}
+            className="h-7 w-16 px-1.5 font-mono text-xs bg-background"
+          />
+          {fxSourceNote && (
+            <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+              ({fxSourceNote})
+            </span>
+          )}
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 text-xs"
+          onClick={batchRecalculateOrbitCosts}
+          disabled={calculatingAll}
+        >
+          <Calculator className={`size-3.5 mr-1.5 ${calculatingAll ? "animate-spin" : ""}`} />
+          {calculatingAll ? "核算中..." : "一键核算 Orbit 成本"}
+        </Button>
+      </div>
+
+      <DataTableFrame minWidthClassName="min-w-[1040px]">
         <TableHeader className="bg-muted/30">
           <TableRow className="border-b border-dashed hover:bg-transparent">
             <TableHead className="px-4 text-xs">商品标题 / 兑换档位</TableHead>
@@ -231,7 +475,9 @@ export default function AdminProductsPage() {
             <TableHead className="px-4 text-xs">选卡策略</TableHead>
             <TableHead className="px-4 text-xs">库存 / 已售</TableHead>
             <TableHead className="px-4 text-xs">状态</TableHead>
-            <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-24">操作</TableHead>
+            <TableHead className="sticky right-0 z-20 bg-muted px-4 text-center text-xs w-24 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+              操作
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -398,11 +644,34 @@ export default function AdminProductsPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">成本价 (CNY，用于核算盈利)</Label>
+                <Label className="text-xs flex items-center justify-between">
+                  <span>成本价 (CNY，用于核算盈利)</span>
+                  <button
+                    type="button"
+                    className="text-[11px] text-primary underline cursor-pointer"
+                    onClick={() => {
+                      const est = estimateProductCostCNY(
+                        editing,
+                        orbitPlans,
+                        orbitCardProducts,
+                        regionalPrices,
+                        Math.max(1, Number(usdCnyRate) || 7.2)
+                      );
+                      if (!est) {
+                        toast.error("未找到该套餐实时参考价，请手动填写或先同步上游套餐");
+                        return;
+                      }
+                      setEditing({ ...editing, cost_cny: est.costCNY });
+                      toast.success(est.breakdown);
+                    }}
+                  >
+                    自动估算成本
+                  </button>
+                </Label>
                 <Input
                   value={editing.cost_cny || ""}
                   onChange={(e) => setEditing({ ...editing, cost_cny: e.target.value })}
-                  placeholder="如 112.00（留空则不核算）"
+                  placeholder="如 112.00（点右上角自动估算）"
                 />
               </div>
               <div className="space-y-1.5">
