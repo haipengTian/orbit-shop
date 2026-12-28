@@ -585,16 +585,24 @@ func (h *AdminHandler) UpsertProduct(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "请填写商品标题、套餐标识和有效价格")
 		return
 	}
+	in.PriceCNY = strings.TrimSpace(in.PriceCNY)
 	if _, err := decimal.NewFromString(in.PriceCNY); err != nil {
 		errJSON(c, http.StatusBadRequest, "商品价格必须为有效数字字符串")
 		return
 	}
-	if strings.TrimSpace(in.CostCNY) != "" {
-		if d, err := decimal.NewFromString(strings.TrimSpace(in.CostCNY)); err != nil || d.IsNegative() {
+	in.CostCNY = strings.TrimSpace(in.CostCNY)
+	if in.CostCNY != "" {
+		if d, err := decimal.NewFromString(in.CostCNY); err != nil || d.IsNegative() {
 			errJSON(c, http.StatusBadRequest, "商品成本价必须为非负数字")
 			return
 		}
-		in.CostCNY = strings.TrimSpace(in.CostCNY)
+	}
+	in.OriginalPriceCNY = strings.TrimSpace(in.OriginalPriceCNY)
+	if in.OriginalPriceCNY != "" {
+		if d, err := decimal.NewFromString(in.OriginalPriceCNY); err != nil || d.IsNegative() {
+			errJSON(c, http.StatusBadRequest, "商品划线原价必须为非负数字")
+			return
+		}
 	}
 	if strings.TrimSpace(in.RequiredCardBalance) != "" {
 		if d, err := decimal.NewFromString(strings.TrimSpace(in.RequiredCardBalance)); err != nil || d.IsNegative() {

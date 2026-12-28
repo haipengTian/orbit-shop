@@ -49,8 +49,8 @@ type Product struct {
 	ProxyDays           int       `gorm:"default:30;not null" json:"proxy_days"`
 	NoAutoCardSwitch    bool      `gorm:"default:false;not null" json:"no_auto_card_switch"`
 	PriceCNY            string    `gorm:"type:decimal(12,2);not null" json:"price_cny"`
-	CostCNY             string    `gorm:"type:decimal(12,2)" json:"cost_cny"`
-	OriginalPriceCNY    string    `gorm:"type:decimal(12,2)" json:"original_price_cny"`
+	CostCNY             string    `gorm:"size:32" json:"cost_cny"`
+	OriginalPriceCNY    string    `gorm:"size:32" json:"original_price_cny"`
 	CardMode            string    `gorm:"size:32;default:pool_or_create;not null" json:"card_mode"` // pool_only | pool_or_create | create_only
 	OrbitProductCode    string    `gorm:"size:64" json:"orbit_product_code"`
 	ZovoProductCode     string    `gorm:"size:64" json:"zovo_product_code"`
@@ -103,8 +103,8 @@ type ShopOrder struct {
 	Quantity          int        `gorm:"not null" json:"quantity"`
 	UnitPrice         string     `gorm:"type:decimal(12,2);not null" json:"unit_price"`
 	TotalAmount       string     `gorm:"type:decimal(12,2);not null" json:"total_amount"`
-	UnitCostCNY       string     `gorm:"type:decimal(12,2)" json:"unit_cost_cny"`
-	TotalCostCNY      string     `gorm:"type:decimal(12,2)" json:"total_cost_cny"`
+	UnitCostCNY       string     `gorm:"size:32" json:"unit_cost_cny"`
+	TotalCostCNY      string     `gorm:"size:32" json:"total_cost_cny"`
 	BuyerEmail        string     `gorm:"size:160;index;not null" json:"buyer_email"`
 	QueryPasswordHash string     `gorm:"size:255;not null" json:"-"`
 	PaymentProvider   string     `gorm:"size:32;not null" json:"payment_provider"`
