@@ -69,6 +69,54 @@ func maskEmail(email string) string {
 	return local[:2] + "***" + local[len(local)-1:] + domain
 }
 
+const guestChannelReplenishMsg = "当前充值通道正在补充额度，您的卡密已自动保留未消耗，请联系在线客服优先处理或稍后重试"
+
+// sanitizeGuestRedeemError prevents upstream vendor names, card IDs, and wallet USD balances
+// from ever being exposed to guests while keeping full details in DB and admin alerts.
+func sanitizeGuestRedeemError(code, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	upperCode := strings.ToUpper(strings.TrimSpace(code))
+	switch upperCode {
+	case "NO_ELIGIBLE_UPSTREAM", "CARD_ALLOCATION_FAILED", "ZOVO_NOT_CONFIGURED", "30002", "59001", "59005":
+		return guestChannelReplenishMsg
+	}
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	sensitiveHints := []string{
+		"orbitcard",
+		"zovocard",
+		"双上游",
+		"卡池",
+		"自动开卡",
+		"自动补充",
+		"余额不足",
+		"可消费余额",
+		"可用余额",
+		"钱包",
+		"卡片 #",
+		"卡 #",
+		"api 密钥",
+		"尚未配置",
+		"未启用或未配置",
+		"通道尚未启用",
+		"服务费余额",
+		"没有可用的支付卡",
+		"暂无可用支付卡",
+		"insufficient",
+		"wallet",
+		"rechargecard",
+		"createcard",
+	}
+	for _, kw := range sensitiveHints {
+		if strings.Contains(lower, kw) {
+			return guestChannelReplenishMsg
+		}
+	}
+	return trimmed
+}
+
 func (h *RedeemHandler) toPublicDTO(dto *service.RedeemStatusDTO, includeToken bool) *PublicRedeemStatusDTO {
 	if dto == nil || dto.Order == nil {
 		return &PublicRedeemStatusDTO{}
@@ -89,7 +137,7 @@ func (h *RedeemHandler) toPublicDTO(dto *service.RedeemStatusDTO, includeToken b
 			CaptchaKind:           o.CaptchaKind,
 			CaptchaExpiresAt:      o.CaptchaExpiresAt,
 			ErrorCode:             o.ErrorCode,
-			ErrorMessage:          o.ErrorMessage,
+			ErrorMessage:          sanitizeGuestRedeemError(o.ErrorCode, o.ErrorMessage),
 			CompletedAt:           o.CompletedAt,
 			CreatedAt:             o.CreatedAt,
 		},
@@ -162,7 +210,7 @@ func (h *RedeemHandler) Submit(c *gin.Context) {
 	}
 	dto, err := h.redeem.SubmitRedemption(c.Request.Context(), in, c.ClientIP())
 	if err != nil {
-		errJSON(c, http.StatusBadRequest, err.Error())
+		errJSON(c, http.StatusBadRequest, sanitizeGuestRedeemError("", err.Error()))
 		return
 	}
 	okJSON(c, h.toPublicDTO(dto, true))
@@ -228,7 +276,7 @@ func (h *RedeemHandler) GetCaptchaParams(c *gin.Context) {
 	}
 	params, err := h.redeem.GetZovoCaptchaParams(c.Request.Context(), orderNo)
 	if err != nil {
-		errJSON(c, http.StatusBadRequest, err.Error())
+		errJSON(c, http.StatusBadRequest, sanitizeGuestRedeemError("", err.Error()))
 		return
 	}
 	okJSON(c, params)
@@ -246,7 +294,7 @@ func (h *RedeemHandler) CompleteCaptcha(c *gin.Context) {
 	}
 	res, err := h.redeem.CompleteZovoCaptcha(c.Request.Context(), orderNo)
 	if err != nil {
-		errJSON(c, http.StatusBadRequest, err.Error())
+		errJSON(c, http.StatusBadRequest, sanitizeGuestRedeemError("", err.Error()))
 		return
 	}
 	okJSON(c, res)
