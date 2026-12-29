@@ -12,6 +12,7 @@ import (
 	"orbit-shop/backend/internal/config"
 	"orbit-shop/backend/internal/handler"
 	"orbit-shop/backend/internal/model"
+	"orbit-shop/backend/internal/notify"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/payment"
 	"orbit-shop/backend/internal/service"
@@ -60,15 +61,18 @@ func main() {
 	}
 
 	payMgr := payment.NewManager(db, cfg.MasterKey)
+	notifyMgr := notify.NewManager(db, cfg.MasterKey, cfg.AppBaseURL)
 	shopSvc := service.NewShopService(db, cfg, payMgr, zovoClient)
+	shopSvc.SetNotifier(notifyMgr)
 	redeemSvc := service.NewRedeemService(db, cfg, orbitClient, zovoClient)
+	redeemSvc.SetNotifier(notifyMgr)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	worker.NewRunner(shopSvc, redeemSvc).Start(ctx)
 
-	router := handler.NewRouter(db, cfg, orbitClient, zovoClient, payMgr, shopSvc, redeemSvc)
+	router := handler.NewRouter(db, cfg, orbitClient, zovoClient, payMgr, shopSvc, redeemSvc, notifyMgr)
 	srv := &http.Server{
 		Addr:              cfg.ServerAddr,
 		Handler:           router,

@@ -7,17 +7,41 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"orbit-shop/backend/internal/notify"
 	"orbit-shop/backend/internal/payment"
 	"orbit-shop/backend/internal/service"
 )
 
 type ShopHandler struct {
-	shop   *service.ShopService
-	payMgr *payment.Manager
+	shop      *service.ShopService
+	payMgr    *payment.Manager
+	notifyMgr *notify.Manager
 }
 
-func NewShopHandler(shop *service.ShopService, payMgr *payment.Manager) *ShopHandler {
-	return &ShopHandler{shop: shop, payMgr: payMgr}
+func NewShopHandler(shop *service.ShopService, payMgr *payment.Manager, notifyMgr *notify.Manager) *ShopHandler {
+	return &ShopHandler{shop: shop, payMgr: payMgr, notifyMgr: notifyMgr}
+}
+
+func (h *ShopHandler) GetSiteConfig(c *gin.Context) {
+	okJSON(c, h.notifyMgr.GetPublicConfig(c.Request.Context()))
+}
+
+func (h *ShopHandler) ValidateCoupon(c *gin.Context) {
+	var req struct {
+		Code      string `json:"code"`
+		ProductID uint   `json:"product_id"`
+		Quantity  int    `json:"quantity"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ProductID == 0 {
+		errJSON(c, http.StatusBadRequest, "优惠码校验参数无效")
+		return
+	}
+	res, err := h.shop.ValidateCoupon(c.Request.Context(), req.Code, req.ProductID, req.Quantity)
+	if err != nil {
+		errJSON(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	okJSON(c, res)
 }
 
 func (h *ShopHandler) ListProducts(c *gin.Context) {

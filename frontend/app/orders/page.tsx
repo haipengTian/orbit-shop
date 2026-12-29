@@ -102,12 +102,18 @@ function OrdersLookupContent() {
         const orders = res.orders || [];
         setResults(orders);
         const first = orders[0];
-        const delivered = first?.order.status === "delivered" && (first.cdks?.length || 0) > 0;
+        const delivered =
+          first?.order.status === "delivered" &&
+          ((first.cdks?.length || 0) > 0 || (first.proxy_items?.length || 0) > 0);
         const stillPending = first && first.order.status === "pending_payment";
         if (delivered) {
           setAutoPolling(false);
           if (!isFirst) {
-            toast.success("付款已确认，CDK 卡密已自动发放！");
+            toast.success(
+              first.proxy_items?.length
+                ? "付款已确认，静态住宅家宽 IP 已自动交付！"
+                : "付款已确认，CDK 卡密已自动发放！"
+            );
           }
           return;
         }
@@ -391,6 +397,11 @@ function OrdersLookupContent() {
                         <strong className="font-mono text-white tabular-nums">
                           ¥{formatMoney(item.order.total_amount)}
                         </strong>
+                        {item.order.coupon_code && (
+                          <span className="ml-2 text-[11px] text-emerald-400 font-mono">
+                            优惠码 {item.order.coupon_code} (-¥{item.order.discount_amount})
+                          </span>
+                        )}
                       </div>
                     </div>
                     <StatusBadge status={item.order.status} />
@@ -517,6 +528,24 @@ function OrdersLookupContent() {
                             正在等待支付回调确认（每 2.5 秒自动刷新），到账后自动弹出 CDK 卡密…
                           </span>
                         </>
+                      ) : item.order.status === "pending_payment" ? (
+                        <div className="w-full flex flex-wrap items-center justify-between gap-3">
+                          <span className="text-amber-300">
+                            订单待支付（有效期至 {new Date(item.order.expires_at).toLocaleTimeString("zh-CN")}）
+                          </span>
+                          {item.order.pay_url && new Date(item.order.expires_at).getTime() > Date.now() && (
+                            <Button
+                              asChild
+                              size="sm"
+                              className="h-8 rounded-full px-4 text-xs bg-white text-[#050608] hover:bg-zinc-200 cursor-pointer"
+                            >
+                              <a href={item.order.pay_url} target="_blank" rel="noopener noreferrer">
+                                继续支付
+                                <ArrowUpRight className="size-3.5 ml-1" />
+                              </a>
+                            </Button>
+                          )}
+                        </div>
                       ) : (
                         <>
                           <KeyRound className="size-3.5" />

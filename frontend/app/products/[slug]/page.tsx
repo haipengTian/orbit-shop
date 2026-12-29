@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
+  Clock,
   Copy,
   CreditCard,
   ExternalLink,
@@ -19,6 +20,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Tag,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -108,6 +110,16 @@ function ProductDetailInner() {
   }>({});
   const [selectedProvider, setSelectedProvider] = useState("");
   const [selectedChannel, setSelectedChannel] = useState("");
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    title?: string;
+    discount_amount: string;
+    final_amount: string;
+  } | null>(null);
+  const [validatingCoupon, setValidatingCoupon] = useState(false);
+  const [couponError, setCouponError] = useState("");
+  const [remainingSecs, setRemainingSecs] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<CreatedOrderResp | null>(null);
   const [deliveredCDKs, setDeliveredCDKs] = useState<string[]>([]);
@@ -166,6 +178,99 @@ function ProductDetailInner() {
     loadProduct();
   }, [loadProduct, searchParams]);
 
+  async function handleApplyCoupon() {
+    if (!product) return;
+    const code = couponInput.trim().toUpperCase();
+    if (!code) {
+      setAppliedCoupon(null);
+      setCouponError("");
+      return;
+    }
+    setValidatingCoupon(true);
+    setCouponError("");
+    try {
+      const res = await apiRequest<{
+        valid: boolean;
+        code: string;
+        title?: string;
+        discount_amount: string;
+        final_amount: string;
+        message?: string;
+      }>("/api/v1/shop/coupons/validate", {
+        method: "POST",
+        body: JSON.stringify({ code, product_id: product.id, quantity }),
+      });
+      if (!res.valid) {
+        setAppliedCoupon(null);
+        setCouponError(res.message || "优惠码无效");
+        return;
+      }
+      setAppliedCoupon({
+        code: res.code,
+        title: res.title,
+        discount_amount: res.discount_amount,
+        final_amount: res.final_amount,
+      });
+      toast.success(`已应用优惠码 ${res.code}，立减 ¥${res.discount_amount}`);
+    } catch (err) {
+      setAppliedCoupon(null);
+      setCouponError(err instanceof Error ? err.message : "优惠码校验失败");
+    } finally {
+      setValidatingCoupon(false);
+    }
+  }
+
+  // Re-validate coupon cleanly when quantity changes
+  useEffect(() => {
+    if (!appliedCoupon || !product) return;
+    let cancelled = false;
+    apiRequest<{
+      valid: boolean;
+      code: string;
+      title?: string;
+      discount_amount: string;
+      final_amount: string;
+      message?: string;
+    }>("/api/v1/shop/coupons/validate", {
+      method: "POST",
+      body: JSON.stringify({ code: appliedCoupon.code, product_id: product.id, quantity }),
+    })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.valid) {
+          setAppliedCoupon({
+            code: res.code,
+            title: res.title,
+            discount_amount: res.discount_amount,
+            final_amount: res.final_amount,
+          });
+        } else {
+          setAppliedCoupon(null);
+          setCouponError(res.message || "当前数量不再满足优惠码条件");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quantity]);
+
+  // Live 15-minute payment countdown timer
+  useEffect(() => {
+    if (!createdOrder?.order.expires_at || deliveredCDKs.length > 0 || deliveredProxies.length > 0) {
+      setRemainingSecs(null);
+      return;
+    }
+    const tick = () => {
+      const diff = Math.max(0, Math.floor((new Date(createdOrder.order.expires_at).getTime() - Date.now()) / 1000));
+      setRemainingSecs(diff);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [createdOrder, deliveredCDKs.length, deliveredProxies.length]);
+
   async function submitOrder(e: React.FormEvent) {
     e.preventDefault();
     if (!product) return;
@@ -203,6 +308,7 @@ function ProductDetailInner() {
           query_password: trimmedPwd,
           payment_provider: selectedProvider,
           payment_channel: selectedChannel,
+          coupon_code: appliedCoupon?.code || "",
         }),
       });
       setCreatedOrder(res);
@@ -613,12 +719,25 @@ function ProductDetailInner() {
                               <strong className="ml-1.5 text-xl font-semibold text-white font-mono tabular-nums">
                                 ¥{formatMoney(createdOrder.order.total_amount)}
                               </strong>
+                              {createdOrder.order.coupon_code && (
+                                <span className="ml-2 text-[11px] text-emerald-400 font-mono">
+                                  已用码 {createdOrder.order.coupon_code} (-¥{createdOrder.order.discount_amount})
+                                </span>
+                              )}
                             </div>
-                            {createdOrder.payment.mode !== "mock" && (
-                              <span className="font-mono text-[11px] text-amber-300">
-                                POLLING · 每 3 秒自动核账
-                              </span>
-                            )}
+                            <div className="flex items-center gap-3">
+                              {remainingSecs !== null && (
+                                <span className={cn("inline-flex items-center gap-1 font-mono text-[11px]", remainingSecs === 0 ? "text-rose-400" : "text-amber-300")}>
+                                  <Clock className="size-3" />
+                                  {remainingSecs === 0
+                                    ? "订单已超时"
+                                    : `剩余 ${String(Math.floor(remainingSecs / 60)).padStart(2, "0")}:${String(remainingSecs % 60).padStart(2, "0")}`}
+                                </span>
+                              )}
+                              {createdOrder.payment.mode !== "mock" && (
+                                <span className="font-mono text-[11px] text-zinc-400">每 3 秒自动核账</span>
+                              )}
+                            </div>
                           </div>
 
                           {createdOrder.payment.qr_code && (
@@ -658,6 +777,16 @@ function ProductDetailInner() {
                               onClick={() => void checkPaidStatus(false)}
                             >
                               我已完成支付，检查状态
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              className="h-9 rounded-full px-4 text-xs text-zinc-400 hover:text-white cursor-pointer"
+                              onClick={() => {
+                                setCreatedOrder(null);
+                                setCheckoutMode(true);
+                              }}
+                            >
+                              更换支付方式 / 重新下单
                             </Button>
                           </div>
                         </motion.div>
@@ -840,49 +969,136 @@ function ProductDetailInner() {
                               </div>
                             </div>
                             <div className="space-y-1.5">
-                              <Label className="text-xs text-zinc-300">支付方式</Label>
-                              <Select
-                                value={
-                                  selectedProvider && selectedChannel
-                                    ? `${selectedProvider}:${selectedChannel}`
-                                    : undefined
-                                }
-                                onValueChange={(v) => {
-                                  const [p, ch] = v.split(":");
-                                  setSelectedProvider(p);
-                                  setSelectedChannel(ch);
-                                  if (formErrors.channel) {
-                                    setFormErrors((prev) => ({ ...prev, channel: undefined }));
-                                  }
-                                }}
-                              >
-                                <SelectTrigger className="w-full h-10 rounded-xl text-xs bg-[#07090d] border-white/[0.1] text-white shadow-none focus:border-sky-400/55 focus:ring-2 focus:ring-sky-400/15">
-                                  <SelectValue placeholder="选择支付方式" />
-                                </SelectTrigger>
-                                <SelectContent className="rounded-xl bg-[#0e1118] text-zinc-100 border-white/[0.12]">
-                                  {channels.flatMap((g) =>
-                                    g.channels.map((ch) => (
-                                      <SelectItem
-                                        key={`${g.provider}:${ch}`}
-                                        value={`${g.provider}:${ch}`}
-                                        className="rounded-lg focus:bg-white/[0.1] focus:text-white"
-                                      >
-                                        {formatPaymentOption(g.provider, ch, g.display_name)}
-                                      </SelectItem>
-                                    ))
-                                  )}
-                                </SelectContent>
-                              </Select>
-                              <TechFieldError message={formErrors.channel} />
+                              <Label className="text-xs text-zinc-300">优惠码（选填）</Label>
+                              <div className="flex items-center gap-1.5">
+                                <div className="relative flex-1">
+                                  <Tag className="pointer-events-none size-3.5 text-zinc-500 absolute left-3 top-3" />
+                                  <Input
+                                    value={couponInput}
+                                    onChange={(e) => {
+                                      setCouponInput(e.target.value.toUpperCase());
+                                      setCouponError("");
+                                    }}
+                                    placeholder="输入优惠码"
+                                    className={cn(TECH_INPUT_CLASS, "pl-9 font-mono uppercase")}
+                                  />
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  disabled={validatingCoupon}
+                                  onClick={handleApplyCoupon}
+                                  className="h-10 rounded-xl px-3.5 text-xs border-white/[0.12] bg-white/[0.04] text-zinc-100 hover:bg-white/[0.1] cursor-pointer shrink-0"
+                                >
+                                  {validatingCoupon ? "校验中" : appliedCoupon ? "重新应用" : "使用"}
+                                </Button>
+                              </div>
+                              {appliedCoupon && (
+                                <div className="text-[11px] text-emerald-400 flex items-center justify-between">
+                                  <span>
+                                    ✓ {appliedCoupon.code}
+                                    {appliedCoupon.title ? ` (${appliedCoupon.title})` : ""} 立减 ¥{appliedCoupon.discount_amount}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAppliedCoupon(null);
+                                      setCouponInput("");
+                                    }}
+                                    className="text-zinc-400 hover:text-white underline cursor-pointer"
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              )}
+                              {couponError && <TechFieldError message={couponError} />}
                             </div>
+                          </div>
+
+                          {/* Visual Payment Channel Cards (Alipay / WeChat / Mock) */}
+                          <div className="space-y-1.5">
+                            <Label className="text-xs text-zinc-300">选择支付方式</Label>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {channels.flatMap((g) =>
+                                g.channels.map((ch) => {
+                                  const isSelected = selectedProvider === g.provider && selectedChannel === ch;
+                                  const isAlipay = ch === "alipay" || g.provider === "alipay_f2f";
+                                  const isWxpay = ch === "wxpay";
+                                  return (
+                                    <button
+                                      key={`${g.provider}:${ch}`}
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedProvider(g.provider);
+                                        setSelectedChannel(ch);
+                                        if (formErrors.channel) {
+                                          setFormErrors((prev) => ({ ...prev, channel: undefined }));
+                                        }
+                                      }}
+                                      className={cn(
+                                        "flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-all cursor-pointer",
+                                        isSelected
+                                          ? isAlipay
+                                            ? "border-sky-400/70 bg-sky-500/12 text-white"
+                                            : isWxpay
+                                              ? "border-emerald-400/70 bg-emerald-500/12 text-white"
+                                              : "border-white/40 bg-white/10 text-white"
+                                          : "border-white/[0.1] bg-[#07090d] text-zinc-300 hover:border-white/25"
+                                      )}
+                                    >
+                                      <div className="flex items-center gap-2.5 min-w-0">
+                                        <span
+                                          className={cn(
+                                            "size-6 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0",
+                                            isAlipay
+                                              ? "bg-[#1677ff] text-white"
+                                              : isWxpay
+                                                ? "bg-[#07c160] text-white"
+                                                : "bg-zinc-600 text-white"
+                                          )}
+                                        >
+                                          {isAlipay ? "支" : isWxpay ? "微" : "测"}
+                                        </span>
+                                        <span className="font-medium truncate">
+                                          {formatPaymentOption(g.provider, ch, g.display_name)}
+                                        </span>
+                                      </div>
+                                      {isSelected && <CheckCircle2 className="size-4 text-emerald-400 shrink-0" />}
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                            <TechFieldError message={formErrors.channel} />
+                          </div>
+
+                          {/* Pre-checkout Trust Micro-Badges */}
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-400">
+                            <span className="inline-flex items-center gap-1">
+                              <ShieldCheck className="size-3.5 text-emerald-400" />
+                              不改密码 · 独立虚拟卡
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Zap className="size-3.5 text-sky-400" />
+                              付款秒发 · 邮件同步备份
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <RefreshCw className="size-3.5 text-amber-400" />
+                              激活失败自动退码
+                            </span>
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-white/[0.08]">
                             <div className="text-xs text-zinc-400">
                               应付总额
                               <span className="ml-2 text-2xl font-semibold text-white font-mono tabular-nums">
-                                ¥{(Number(product.price_cny) * quantity).toFixed(2)}
+                                ¥{appliedCoupon ? appliedCoupon.final_amount : (Number(product.price_cny) * quantity).toFixed(2)}
                               </span>
+                              {appliedCoupon && (
+                                <span className="ml-2 text-[11px] text-zinc-500 line-through font-mono">
+                                  ¥{(Number(product.price_cny) * quantity).toFixed(2)}
+                                </span>
+                              )}
                             </div>
                             <Button
                               type="submit"

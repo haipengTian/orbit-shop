@@ -92,8 +92,27 @@ export interface Product {
   notice_markdown: string;
   support_markdown: string;
   show_in_redeem: boolean;
+  is_hot?: boolean;
   enabled: boolean;
   sort_order: number;
+}
+
+export interface PublicSiteConfig {
+  site_name: string;
+  announcement_enabled: boolean;
+  announcement_text: string;
+  announcement_tone: "info" | "promo" | "warning";
+  support_enabled: boolean;
+  support_title: string;
+  support_hours: string;
+  support_wechat: string;
+  support_telegram: string;
+  support_qq: string;
+  support_email: string;
+  support_qr_url: string;
+  support_note: string;
+  terms_markdown: string;
+  refund_policy_markdown: string;
 }
 
 export interface ShopOrder {
@@ -106,6 +125,8 @@ export interface ShopOrder {
   total_amount: string;
   unit_cost_cny?: string;
   total_cost_cny?: string;
+  coupon_code?: string;
+  discount_amount?: string;
   buyer_email: string;
   payment_provider: string;
   payment_channel: string;
@@ -115,6 +136,8 @@ export interface ShopOrder {
   qr_code?: string;
   paid_at?: string | null;
   delivered_at?: string | null;
+  refunded_at?: string | null;
+  refund_reason?: string;
   expires_at: string;
   created_at: string;
 }

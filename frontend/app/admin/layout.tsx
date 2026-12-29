@@ -26,6 +26,7 @@ import {
   ArrowUpRight,
   Globe,
   TrendingDown,
+  Tag,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -84,8 +85,9 @@ const navFinance: NavItem[] = [
 const navCommerce: NavItem[] = [
   { href: "/admin/products", label: "商品与套餐配置", icon: Package },
   { href: "/admin/cdks", label: "CDK 库存管理", icon: KeyRound },
+  { href: "/admin/coupons", label: "优惠券与促销", icon: Tag },
   { href: "/admin/orders", label: "商城收款订单", icon: ShoppingBag },
-  { href: "/admin/settings", label: "支付与安全设置", icon: Settings },
+  { href: "/admin/settings", label: "站点与支付设置", icon: Settings },
 ];
 
 const navExternal: NavItem[] = [

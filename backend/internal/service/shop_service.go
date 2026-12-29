@@ -14,6 +14,7 @@ import (
 	"orbit-shop/backend/internal/config"
 	"orbit-shop/backend/internal/crypto"
 	"orbit-shop/backend/internal/model"
+	"orbit-shop/backend/internal/notify"
 	"orbit-shop/backend/internal/payment"
 	"orbit-shop/backend/internal/zovocard"
 )
@@ -26,14 +27,19 @@ var (
 )
 
 type ShopService struct {
-	db     *gorm.DB
-	cfg    *config.Config
-	payMgr *payment.Manager
-	zovo   *zovocard.Client
+	db        *gorm.DB
+	cfg       *config.Config
+	payMgr    *payment.Manager
+	zovo      *zovocard.Client
+	notifyMgr *notify.Manager
 }
 
 func NewShopService(db *gorm.DB, cfg *config.Config, payMgr *payment.Manager, zovo *zovocard.Client) *ShopService {
 	return &ShopService{db: db, cfg: cfg, payMgr: payMgr, zovo: zovo}
+}
+
+func (s *ShopService) SetNotifier(n *notify.Manager) {
+	s.notifyMgr = n
 }
 
 // PublicProductDTO strictly whitelists customer-facing SKU fields.
@@ -57,6 +63,7 @@ type PublicProductDTO struct {
 	NoticeMarkdown   string `json:"notice_markdown"`
 	SupportMarkdown  string `json:"support_markdown"`
 	ShowInRedeem     bool   `json:"show_in_redeem"`
+	IsHot            bool   `json:"is_hot"`
 	Enabled          bool   `json:"enabled"`
 	SortOrder        int    `json:"sort_order"`
 	Stock            int64  `json:"stock"`
@@ -160,6 +167,7 @@ func (s *ShopService) attachStock(ctx context.Context, products []model.Product)
 			NoticeMarkdown:   sanitizePublicCopy(p.NoticeMarkdown),
 			SupportMarkdown:  sanitizePublicCopy(p.SupportMarkdown),
 			ShowInRedeem:     p.ShowInRedeem,
+			IsHot:            p.IsHot,
 			Enabled:          p.Enabled,
 			SortOrder:        p.SortOrder,
 			Stock:            st,
@@ -175,6 +183,113 @@ type CreateOrderInput struct {
 	QueryPassword   string `json:"query_password"`
 	PaymentProvider string `json:"payment_provider"`
 	PaymentChannel  string `json:"payment_channel"`
+	CouponCode      string `json:"coupon_code"`
+}
+
+type CouponPreviewDTO struct {
+	Valid          bool   `json:"valid"`
+	Code           string `json:"code"`
+	Title          string `json:"title,omitempty"`
+	DiscountAmount string `json:"discount_amount"`
+	OriginalAmount string `json:"original_amount"`
+	FinalAmount    string `json:"final_amount"`
+	Message        string `json:"message,omitempty"`
+}
+
+func computeCouponDiscount(tx *gorm.DB, rawCode string, prod model.Product, subtotal decimal.Decimal, consume bool) (couponCode string, discount decimal.Decimal, couponTitle string, err error) {
+	code := strings.ToUpper(strings.TrimSpace(rawCode))
+	if code == "" {
+		return "", decimal.Zero, "", nil
+	}
+	var c model.Coupon
+	q := tx.Where("code = ?", code)
+	if consume {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if qErr := q.First(&c).Error; qErr != nil {
+		return "", decimal.Zero, "", errors.New("优惠码不存在")
+	}
+	if !c.Enabled {
+		return "", decimal.Zero, "", errors.New("该优惠码已停用")
+	}
+	if c.ExpiresAt != nil && c.ExpiresAt.Before(time.Now().UTC()) {
+		return "", decimal.Zero, "", errors.New("该优惠码已过期")
+	}
+	if c.MaxUses > 0 && c.UsedCount >= c.MaxUses {
+		return "", decimal.Zero, "", errors.New("该优惠码已领完/达到使用上限")
+	}
+	if c.ProductID > 0 && c.ProductID != prod.ID {
+		return "", decimal.Zero, "", errors.New("该优惠码不适用于当前商品")
+	}
+	if minAmt, mErr := decimal.NewFromString(strings.TrimSpace(c.MinAmountCNY)); mErr == nil && minAmt.GreaterThan(decimal.Zero) {
+		if subtotal.LessThan(minAmt) {
+			return "", decimal.Zero, "", fmt.Errorf("订单金额满 ¥%s 才可使用该优惠码", minAmt.StringFixed(2))
+		}
+	}
+	val, vErr := decimal.NewFromString(strings.TrimSpace(c.DiscountValue))
+	if vErr != nil || val.LessThanOrEqual(decimal.Zero) {
+		return "", decimal.Zero, "", errors.New("优惠码配置无效")
+	}
+	if strings.ToLower(c.DiscountType) == "percent" {
+		// e.g. 10 means 10% off (九折)
+		if val.GreaterThan(decimal.NewFromInt(95)) {
+			val = decimal.NewFromInt(95)
+		}
+		discount = subtotal.Mul(val).Div(decimal.NewFromInt(100)).Round(2)
+	} else {
+		discount = val.Round(2)
+	}
+	// Never reduce order below ¥0.01
+	minPayable := decimal.NewFromFloat(0.01)
+	if subtotal.Sub(discount).LessThan(minPayable) {
+		discount = subtotal.Sub(minPayable)
+		if discount.IsNegative() {
+			discount = decimal.Zero
+		}
+	}
+	if consume {
+		if uErr := tx.Model(&model.Coupon{}).Where("id = ?", c.ID).
+			UpdateColumn("used_count", gorm.Expr("used_count + 1")).Error; uErr != nil {
+			return "", decimal.Zero, "", uErr
+		}
+	}
+	return c.Code, discount, c.Title, nil
+}
+
+func (s *ShopService) ValidateCoupon(ctx context.Context, rawCode string, productID uint, quantity int) (*CouponPreviewDTO, error) {
+	if quantity < 1 {
+		quantity = 1
+	}
+	var prod model.Product
+	if err := s.db.WithContext(ctx).Where("id = ? AND enabled = ?", productID, true).First(&prod).Error; err != nil {
+		return nil, ErrProductNotFound
+	}
+	unitPrice, err := decimal.NewFromString(prod.PriceCNY)
+	if err != nil {
+		return nil, errors.New("商品价格无效")
+	}
+	subtotal := unitPrice.Mul(decimal.NewFromInt(int64(quantity)))
+	code, disc, title, cErr := computeCouponDiscount(s.db.WithContext(ctx), rawCode, prod, subtotal, false)
+	if cErr != nil {
+		return &CouponPreviewDTO{
+			Valid:          false,
+			Code:           strings.ToUpper(strings.TrimSpace(rawCode)),
+			DiscountAmount: "0.00",
+			OriginalAmount: subtotal.StringFixed(2),
+			FinalAmount:    subtotal.StringFixed(2),
+			Message:        cErr.Error(),
+		}, nil
+	}
+	finalAmt := subtotal.Sub(disc)
+	return &CouponPreviewDTO{
+		Valid:          true,
+		Code:           code,
+		Title:          title,
+		DiscountAmount: disc.StringFixed(2),
+		OriginalAmount: subtotal.StringFixed(2),
+		FinalAmount:    finalAmt.StringFixed(2),
+		Message:        fmt.Sprintf("已优惠 ¥%s", disc.StringFixed(2)),
+	}, nil
 }
 
 type CreateOrderResult struct {
@@ -221,7 +336,19 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 		if err != nil || unitPrice.LessThanOrEqual(decimal.Zero) {
 			return errors.New("商品价格配置无效")
 		}
-		totalAmount := unitPrice.Mul(decimal.NewFromInt(int64(in.Quantity))).StringFixed(2)
+		subtotal := unitPrice.Mul(decimal.NewFromInt(int64(in.Quantity)))
+		couponCode := ""
+		discountAmtStr := ""
+		if strings.TrimSpace(in.CouponCode) != "" {
+			cc, disc, _, cErr := computeCouponDiscount(tx, in.CouponCode, prod, subtotal, true)
+			if cErr != nil {
+				return cErr
+			}
+			couponCode = cc
+			discountAmtStr = disc.StringFixed(2)
+			subtotal = subtotal.Sub(disc)
+		}
+		totalAmount := subtotal.StringFixed(2)
 		unitCostStr := ""
 		totalCostStr := ""
 		if strings.TrimSpace(prod.CostCNY) != "" {
@@ -258,6 +385,8 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 			TotalAmount:       totalAmount,
 			UnitCostCNY:       unitCostStr,
 			TotalCostCNY:      totalCostStr,
+			CouponCode:        couponCode,
+			DiscountAmount:    discountAmtStr,
 			BuyerEmail:        in.BuyerEmail,
 			QueryPasswordHash: pwHash,
 			PaymentProvider:   provider.Name(),
@@ -327,6 +456,8 @@ func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTrad
 		needProxyFulfill bool
 		proxyOrder       model.ShopOrder
 		proxyProd        model.Product
+		justDelivered    bool
+		deliveredOrder   model.ShopOrder
 	)
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -448,12 +579,19 @@ func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTrad
 			return err
 		}
 
-		return tx.Model(&order).Updates(map[string]any{
+		if err := tx.Model(&order).Updates(map[string]any{
 			"status":           "delivered",
 			"gateway_trade_no": gatewayTradeNo,
 			"paid_at":          &now,
 			"delivered_at":     &now,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		justDelivered = true
+		order.Status = "delivered"
+		order.GatewayTradeNo = gatewayTradeNo
+		deliveredOrder = order
+		return nil
 	})
 	if err != nil {
 		return err
@@ -472,7 +610,8 @@ func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTrad
 			return fmt.Errorf("采购 ZovoCard 家宽 IP 失败（订单已保留已付状态，可安全重试）: %w", pErr)
 		}
 		deliverTime := time.Now().UTC()
-		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var plainProxies []model.ProxyOrderItem
+		if txErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			for _, ip := range ips {
 				item := model.ProxyOrderItem{
 					ShopOrderID:   proxyOrder.ID,
@@ -494,15 +633,97 @@ func (s *ShopService) FulfillPaidOrder(ctx context.Context, orderNo, gatewayTrad
 						return err
 					}
 				}
+				plainCopy := item
+				plainCopy.RawIP = ip.IP
+				plainCopy.DirectIP = ip.DirectIP
+				plainProxies = append(plainProxies, plainCopy)
 			}
 			return tx.Model(&model.ShopOrder{}).Where("id = ?", proxyOrder.ID).Updates(map[string]any{
 				"status":       "delivered",
 				"delivered_at": &deliverTime,
 			}).Error
-		})
+		}); txErr != nil {
+			return txErr
+		}
+		if s.notifyMgr != nil {
+			proxyOrder.Status = "delivered"
+			s.notifyMgr.SendOrderDeliveryEmailAsync(proxyOrder, nil, plainProxies)
+			s.notifyMgr.AlertOrderPaidAsync(proxyOrder)
+		}
+		return nil
+	}
+
+	if justDelivered && s.notifyMgr != nil {
+		var rows []model.CDKCode
+		_ = s.db.WithContext(ctx).Where("shop_order_id = ?", deliveredOrder.ID).Order("id ASC").Find(&rows).Error
+		codes := make([]string, 0, len(rows))
+		for _, r := range rows {
+			codes = append(codes, r.Code)
+		}
+		s.notifyMgr.SendOrderDeliveryEmailAsync(deliveredOrder, codes, nil)
+		s.notifyMgr.AlertOrderPaidAsync(deliveredOrder)
 	}
 
 	return nil
+}
+
+type RefundOrderResult struct {
+	Order           model.ShopOrder `json:"order"`
+	VoidedCDKs      int64           `json:"voided_cdks"`
+	AlreadyUsedCDKs int64           `json:"already_used_cdks"`
+}
+
+// RefundOrderAndRecycleCDKs marks a paid/delivered order refunded and voids any unredeemed CDKs attached to it.
+func (s *ShopService) RefundOrderAndRecycleCDKs(ctx context.Context, orderNo, reason string, voidUnusedCDKs bool) (*RefundOrderResult, error) {
+	now := time.Now().UTC()
+	var res RefundOrderResult
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var order model.ShopOrder
+		if err := tx.Where("order_no = ?", strings.TrimSpace(orderNo)).First(&order).Error; err != nil {
+			return ErrOrderNotFound
+		}
+		if order.Status == "refunded" {
+			res.Order = order
+			return nil
+		}
+		if order.Status != "paid" && order.Status != "delivered" {
+			return errors.New("仅已支付或已发货订单支持标记退款")
+		}
+
+		var usedCount int64
+		_ = tx.Model(&model.CDKCode{}).Where("shop_order_id = ? AND status IN ?", order.ID, []string{"used", "redeeming"}).Count(&usedCount).Error
+		res.AlreadyUsedCDKs = usedCount
+
+		if voidUnusedCDKs {
+			upd := tx.Model(&model.CDKCode{}).
+				Where("shop_order_id = ? AND status IN ?", order.ID, []string{"available", "reserved"}).
+				Updates(map[string]any{
+					"status": "void",
+					"note":   "订单退款作废:" + order.OrderNo,
+				})
+			if upd.Error != nil {
+				return upd.Error
+			}
+			res.VoidedCDKs = upd.RowsAffected
+		}
+
+		if err := tx.Model(&order).Updates(map[string]any{
+			"status":        "refunded",
+			"refunded_at":   &now,
+			"refund_reason": strings.TrimSpace(reason),
+		}).Error; err != nil {
+			return err
+		}
+		order.Status = "refunded"
+		order.RefundedAt = &now
+		order.RefundReason = strings.TrimSpace(reason)
+		res.Order = order
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (s *ShopService) CancelOrderAndRelease(ctx context.Context, orderNo string) error {

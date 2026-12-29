@@ -16,6 +16,7 @@ import (
 	"orbit-shop/backend/internal/config"
 	"orbit-shop/backend/internal/crypto"
 	"orbit-shop/backend/internal/model"
+	"orbit-shop/backend/internal/notify"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/zovocard"
 )
@@ -32,11 +33,35 @@ var (
 )
 
 type RedeemService struct {
-	db    *gorm.DB
-	cfg   *config.Config
-	orbit *orbitcard.Client
-	zovo  *zovocard.Client
-	sem   chan struct{}
+	db        *gorm.DB
+	cfg       *config.Config
+	orbit     *orbitcard.Client
+	zovo      *zovocard.Client
+	notifyMgr *notify.Manager
+	sem       chan struct{}
+}
+
+func (s *RedeemService) SetNotifier(n *notify.Manager) {
+	s.notifyMgr = n
+}
+
+// CheckLowBalancesAndAlert queries configured upstream balances and dispatches deduplicated low-balance alerts.
+func (s *RedeemService) CheckLowBalancesAndAlert(ctx context.Context) {
+	if s.notifyMgr == nil {
+		return
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if s.orbit != nil && s.orbit.IsConfigured() {
+		if bal, err := s.orbit.GetAccountBalance(checkCtx); err == nil && bal != nil {
+			s.notifyMgr.CheckAndAlertLowBalance(checkCtx, "Orbitcard", parseFloatDefault(bal.AvailableBalance, 0))
+		}
+	}
+	if s.zovo != nil && s.zovo.IsConfigured() {
+		if bal, err := s.zovo.GetBalance(checkCtx); err == nil && bal != nil {
+			s.notifyMgr.CheckAndAlertLowBalance(checkCtx, "ZovoCard ("+s.zovo.ActiveEnv()+")", bal.SpendableBalance)
+		}
+	}
 }
 
 func NewRedeemService(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client) *RedeemService {
@@ -1005,6 +1030,9 @@ func (s *RedeemService) finalizeSucceeded(ctx context.Context, order *model.Rede
 
 func (s *RedeemService) finalizeFailed(ctx context.Context, order *model.RedemptionOrder, code, msg string, releaseCDK bool) {
 	now := time.Now().UTC()
+	if s.notifyMgr != nil {
+		s.notifyMgr.AlertRedeemFailedAsync(order.ClientOrderNo, order.ProductTitle, order.UpstreamProvider, code, msg)
+	}
 	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		_ = tx.Model(&model.RedemptionOrder{}).Where("id = ?", order.ID).Updates(map[string]any{
 			"status":        "failed",

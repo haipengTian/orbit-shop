@@ -23,9 +23,11 @@ func (r *Runner) Start(ctx context.Context) {
 		expiredTicker := time.NewTicker(30 * time.Second)
 		openCardTicker := time.NewTicker(10 * time.Second)
 		redeemTicker := time.NewTicker(8 * time.Second)
+		balanceTicker := time.NewTicker(15 * time.Minute)
 		defer expiredTicker.Stop()
 		defer openCardTicker.Stop()
 		defer redeemTicker.Stop()
+		defer balanceTicker.Stop()
 
 		log.Printf("[worker] background reconciliation started")
 		for {
@@ -46,6 +48,8 @@ func (r *Runner) Start(ctx context.Context) {
 				if n := r.redeem.ReconcileActiveRedemptions(ctx); n > 0 {
 					log.Printf("[worker] polled %d active redemption orders", n)
 				}
+			case <-balanceTicker.C:
+				r.redeem.CheckLowBalancesAndAlert(ctx)
 			}
 		}
 	}()

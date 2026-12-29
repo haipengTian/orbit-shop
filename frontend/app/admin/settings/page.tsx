@@ -1,14 +1,21 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Save, Shield, KeyRound, FileText } from "lucide-react";
+import { Save, Shield, KeyRound, FileText, Mail, Bell, Megaphone, Send } from "lucide-react";
 import { toast } from "sonner";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, PublicSiteConfig } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DataTableFrame } from "@/components/credit/data-table-frame";
@@ -39,9 +46,77 @@ interface AuditLogItem {
   created_at: string;
 }
 
+interface SecretOpsConfig {
+  smtp_enabled: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_username: string;
+  smtp_password: string;
+  smtp_from_name: string;
+  smtp_from_email: string;
+  smtp_use_tls: boolean;
+  notify_enabled: boolean;
+  telegram_bot_token: string;
+  telegram_chat_id: string;
+  webhook_url: string;
+  notify_on_order_paid: boolean;
+  notify_on_redeem_failed: boolean;
+  notify_on_low_balance: boolean;
+  low_balance_threshold_usd: number;
+}
+
+interface AdminSiteSettingsDTO {
+  public: PublicSiteConfig;
+  ops: SecretOpsConfig;
+}
+
+const defaultPublic: PublicSiteConfig = {
+  site_name: "瓜皮发卡",
+  announcement_enabled: false,
+  announcement_text: "",
+  announcement_tone: "info",
+  support_enabled: true,
+  support_title: "在线客服与售后支持",
+  support_hours: "每日 09:00 - 23:30",
+  support_wechat: "",
+  support_telegram: "",
+  support_qq: "",
+  support_email: "",
+  support_qr_url: "",
+  support_note: "",
+  terms_markdown: "",
+  refund_policy_markdown: "",
+};
+
+const defaultOps: SecretOpsConfig = {
+  smtp_enabled: false,
+  smtp_host: "",
+  smtp_port: 465,
+  smtp_username: "",
+  smtp_password: "",
+  smtp_from_name: "瓜皮发卡",
+  smtp_from_email: "",
+  smtp_use_tls: true,
+  notify_enabled: false,
+  telegram_bot_token: "",
+  telegram_chat_id: "",
+  webhook_url: "",
+  notify_on_order_paid: true,
+  notify_on_redeem_failed: true,
+  notify_on_low_balance: true,
+  low_balance_threshold_usd: 20,
+};
+
 export default function AdminSettingsPage() {
   const [configs, setConfigs] = useState<PaymentConfigItem[]>([]);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
+
+  const [sitePublic, setSitePublic] = useState<PublicSiteConfig>(defaultPublic);
+  const [siteOps, setSiteOps] = useState<SecretOpsConfig>(defaultOps);
+  const [savingSite, setSavingSite] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [sendingTestAlert, setSendingTestAlert] = useState(false);
 
   const [epay, setEpay] = useState({
     enabled: false,
@@ -59,13 +134,16 @@ export default function AdminSettingsPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [cfgRes, logRes] = await Promise.all([
+      const [cfgRes, logRes, siteRes] = await Promise.all([
         apiRequest<{ list: PaymentConfigItem[] }>("/api/v1/admin/payment-configs"),
         apiRequest<{ list: AuditLogItem[] }>("/api/v1/admin/audit-logs"),
+        apiRequest<AdminSiteSettingsDTO>("/api/v1/admin/site-settings"),
       ]);
       const list = cfgRes.list || [];
       setConfigs(list);
       setLogs(logRes.list || []);
+      if (siteRes?.public) setSitePublic({ ...defaultPublic, ...siteRes.public });
+      if (siteRes?.ops) setSiteOps({ ...defaultOps, ...siteRes.ops });
 
       const ep = list.find((i) => i.provider === "epay");
       if (ep) {
@@ -97,6 +175,64 @@ export default function AdminSettingsPage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  async function saveSiteSettings(successMsg = "站点配置已保存") {
+    setSavingSite(true);
+    try {
+      const updated = await apiRequest<AdminSiteSettingsDTO>("/api/v1/admin/site-settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          public: sitePublic,
+          ops: {
+            ...siteOps,
+            smtp_port: Number(siteOps.smtp_port) || 465,
+            low_balance_threshold_usd: Number(siteOps.low_balance_threshold_usd) || 20,
+          },
+        }),
+      });
+      if (updated?.public) setSitePublic({ ...defaultPublic, ...updated.public });
+      if (updated?.ops) setSiteOps({ ...defaultOps, ...updated.ops });
+      toast.success(successMsg);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSavingSite(false);
+    }
+  }
+
+  async function handleTestEmail() {
+    if (!testEmailTo.trim()) {
+      toast.error("请先填写测试收件邮箱");
+      return;
+    }
+    setSendingTestEmail(true);
+    try {
+      await apiRequest("/api/v1/admin/site-settings/test-email", {
+        method: "POST",
+        body: JSON.stringify({ to_email: testEmailTo.trim() }),
+      });
+      toast.success(`测试邮件已发送至 ${testEmailTo.trim()}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "测试发信失败");
+    } finally {
+      setSendingTestEmail(false);
+    }
+  }
+
+  async function handleTestAlert() {
+    setSendingTestAlert(true);
+    try {
+      await apiRequest("/api/v1/admin/site-settings/test-alert", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      toast.success("测试告警已推送，请查收 Telegram / Webhook 群通知");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "测试告警失败");
+    } finally {
+      setSendingTestAlert(false);
+    }
+  }
 
   async function saveProvider(provider: string, enabled: boolean, config: Record<string, string>) {
     try {
@@ -132,23 +268,412 @@ export default function AdminSettingsPage() {
   return (
     <div className="space-y-6 pb-8">
       <AdminPageHeader
-        title="支付渠道与安全设置"
-        description="所有支付私钥均由服务端 AES-256-GCM 静态加密存储，前端脱敏展示；所有高敏操作均记入审计日志"
+        title="站点运营、支付与告警设置"
+        description="统一配置公告与在线客服、SMTP 自动发卡邮件、Telegram/飞书告警通知及加密支付通道"
       />
 
-      <Tabs defaultValue="payments" className="space-y-5">
+      <Tabs defaultValue="site" className="space-y-5">
         <TabsList className={CREDIT_TABS_LIST}>
+          <TabsTrigger value="site" className={CREDIT_TAB_TRIGGER}>
+            站点与客服公告
+          </TabsTrigger>
+          <TabsTrigger value="smtp" className={CREDIT_TAB_TRIGGER}>
+            发卡邮件 (SMTP)
+          </TabsTrigger>
+          <TabsTrigger value="alerts" className={CREDIT_TAB_TRIGGER}>
+            实时告警通知
+          </TabsTrigger>
           <TabsTrigger value="payments" className={CREDIT_TAB_TRIGGER}>
-            支付网关配置 ({configs.length})
+            支付网关 ({configs.length})
           </TabsTrigger>
           <TabsTrigger value="security" className={CREDIT_TAB_TRIGGER}>
             管理员密码
           </TabsTrigger>
           <TabsTrigger value="audit" className={CREDIT_TAB_TRIGGER}>
-            安全审计日志 ({logs.length})
+            审计日志 ({logs.length})
           </TabsTrigger>
         </TabsList>
 
+        {/* 1. Public Announcement, Support Widget & Policies */}
+        <TabsContent value="site" className="space-y-5">
+          <div className="rounded-xl border border-border/70 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <Megaphone className="size-4 text-primary" />
+                <div>
+                  <div className="text-sm font-semibold">全站顶部公告栏</div>
+                  <p className="text-xs text-muted-foreground">用于发布促销优惠码、上游维护通知或节假日发货说明</p>
+                </div>
+              </div>
+              <Switch
+                checked={sitePublic.announcement_enabled}
+                onCheckedChange={(v) => setSitePublic({ ...sitePublic, announcement_enabled: v })}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">公告视觉样式</Label>
+                <Select
+                  value={sitePublic.announcement_tone || "info"}
+                  onValueChange={(v) =>
+                    setSitePublic({ ...sitePublic, announcement_tone: v as "info" | "promo" | "warning" })
+                  }
+                >
+                  <SelectTrigger className="w-full h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="info">通知蓝 (Info)</SelectItem>
+                    <SelectItem value="promo">促销绿 (Promo)</SelectItem>
+                    <SelectItem value="warning">维护提醒黄 (Warning)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label className="text-xs">公告文案内容</Label>
+                <Input
+                  value={sitePublic.announcement_text}
+                  onChange={(e) => setSitePublic({ ...sitePublic, announcement_text: e.target.value })}
+                  placeholder="例如：新客限时福利！下单输入优惠码 GUAPI10 立减 ¥10，24 小时秒发卡密"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border/70 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-sm font-semibold">全站右下角悬浮客服组件</div>
+                <p className="text-xs text-muted-foreground">
+                  在商城首页、下单页、查单页与 CDK 激活台常驻展示，显著提升买家信任感与售后响应效率
+                </p>
+              </div>
+              <Switch
+                checked={sitePublic.support_enabled}
+                onCheckedChange={(v) => setSitePublic({ ...sitePublic, support_enabled: v })}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">站点名称</Label>
+                <Input
+                  value={sitePublic.site_name}
+                  onChange={(e) => setSitePublic({ ...sitePublic, site_name: e.target.value })}
+                  placeholder="瓜皮发卡"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">客服弹窗标题</Label>
+                <Input
+                  value={sitePublic.support_title}
+                  onChange={(e) => setSitePublic({ ...sitePublic, support_title: e.target.value })}
+                  placeholder="在线客服与售后支持"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">服务时间说明</Label>
+                <Input
+                  value={sitePublic.support_hours}
+                  onChange={(e) => setSitePublic({ ...sitePublic, support_hours: e.target.value })}
+                  placeholder="每日 09:00 - 23:30"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">客服微信号（一键复制）</Label>
+                <Input
+                  value={sitePublic.support_wechat}
+                  onChange={(e) => setSitePublic({ ...sitePublic, support_wechat: e.target.value })}
+                  placeholder="如：guapi_support"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Telegram 账号或群链接</Label>
+                <Input
+                  value={sitePublic.support_telegram}
+                  onChange={(e) => setSitePublic({ ...sitePublic, support_telegram: e.target.value })}
+                  placeholder="@guapi_bot 或 https://t.me/..."
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">QQ 号 / 售后群号</Label>
+                <Input
+                  value={sitePublic.support_qq}
+                  onChange={(e) => setSitePublic({ ...sitePublic, support_qq: e.target.value })}
+                  placeholder="可选"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">售后邮箱</Label>
+                <Input
+                  value={sitePublic.support_email}
+                  onChange={(e) => setSitePublic({ ...sitePublic, support_email: e.target.value })}
+                  placeholder="support@thpvip.com"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label className="text-xs">微信/TG 客服二维码图片 URL（可选）</Label>
+                <Input
+                  value={sitePublic.support_qr_url}
+                  onChange={(e) => setSitePublic({ ...sitePublic, support_qr_url: e.target.value })}
+                  placeholder="https://... (留空不展示二维码)"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">客服提示语</Label>
+              <Textarea
+                rows={2}
+                value={sitePublic.support_note}
+                onChange={(e) => setSitePublic({ ...sitePublic, support_note: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border/70 p-5 space-y-4">
+            <div className="text-sm font-semibold">页脚服务条款与售后退款政策</div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs">购前须知与服务条款（支持基础换行与加粗）</Label>
+                <Textarea
+                  rows={6}
+                  className="text-xs"
+                  value={sitePublic.terms_markdown}
+                  onChange={(e) => setSitePublic({ ...sitePublic, terms_markdown: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">售后与退款政策</Label>
+                <Textarea
+                  rows={6}
+                  className="text-xs"
+                  value={sitePublic.refund_policy_markdown}
+                  onChange={(e) => setSitePublic({ ...sitePublic, refund_policy_markdown: e.target.value })}
+                />
+              </div>
+            </div>
+            <Button size="sm" onClick={() => saveSiteSettings("站点公告与客服配置已保存")} disabled={savingSite}>
+              <Save className="size-3.5 mr-1.5" />
+              {savingSite ? "保存中..." : "保存站点与客服配置"}
+            </Button>
+          </div>
+        </TabsContent>
+
+        {/* 2. SMTP Delivery Email */}
+        <TabsContent value="smtp" className="space-y-5">
+          <div className="rounded-xl border border-border/70 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <Mail className="size-4 text-primary" />
+                <div>
+                  <div className="text-sm font-semibold">SMTP 自动发卡邮件通知</div>
+                  <p className="text-xs text-muted-foreground">
+                    订单付款并交付完成后，自动将 CDK 卡密 + 一键激活链接（或家宽 IP）发送到买家下单邮箱，防止丢单
+                  </p>
+                </div>
+              </div>
+              <Switch
+                checked={siteOps.smtp_enabled}
+                onCheckedChange={(v) => setSiteOps({ ...siteOps, smtp_enabled: v })}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">SMTP 服务器 (Host)</Label>
+                <Input
+                  value={siteOps.smtp_host}
+                  onChange={(e) => setSiteOps({ ...siteOps, smtp_host: e.target.value })}
+                  placeholder="smtp.qq.com / smtp.resend.com / smtp.gmail.com"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">端口 (Port)</Label>
+                <Input
+                  type="number"
+                  value={siteOps.smtp_port}
+                  onChange={(e) => setSiteOps({ ...siteOps, smtp_port: Number(e.target.value) || 465 })}
+                  placeholder="465 (SSL) 或 587 (STARTTLS)"
+                />
+              </div>
+              <div className="flex items-end pb-1.5">
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                  <Switch
+                    checked={siteOps.smtp_use_tls}
+                    onCheckedChange={(v) => setSiteOps({ ...siteOps, smtp_use_tls: v })}
+                  />
+                  <span>启用 TLS / SSL 加密（推荐）</span>
+                </label>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">发信账号 (Username)</Label>
+                <Input
+                  value={siteOps.smtp_username}
+                  onChange={(e) => setSiteOps({ ...siteOps, smtp_username: e.target.value })}
+                  placeholder="noreply@yourdomain.com 或 resend"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">SMTP 授权码 / 密码 (AES 加密存储)</Label>
+                <Input
+                  value={siteOps.smtp_password}
+                  onChange={(e) => setSiteOps({ ...siteOps, smtp_password: e.target.value })}
+                  placeholder="保持 ****** 则不修改原密码"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">发件人邮箱 (From Email)</Label>
+                <Input
+                  value={siteOps.smtp_from_email}
+                  onChange={(e) => setSiteOps({ ...siteOps, smtp_from_email: e.target.value })}
+                  placeholder="noreply@thpvip.com（留空默认同账号）"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">发件人显示名</Label>
+                <Input
+                  value={siteOps.smtp_from_name}
+                  onChange={(e) => setSiteOps({ ...siteOps, smtp_from_name: e.target.value })}
+                  placeholder="瓜皮发卡"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-border/60">
+              <Button size="sm" onClick={() => saveSiteSettings("SMTP 发信配置已加密保存")} disabled={savingSite}>
+                <Save className="size-3.5 mr-1.5" />
+                {savingSite ? "保存中..." : "加密保存 SMTP 配置"}
+              </Button>
+              <div className="flex items-center gap-2 ml-auto">
+                <Input
+                  value={testEmailTo}
+                  onChange={(e) => setTestEmailTo(e.target.value)}
+                  placeholder="输入测试收件邮箱..."
+                  className="h-8 w-56 text-xs"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs"
+                  onClick={handleTestEmail}
+                  disabled={sendingTestEmail}
+                >
+                  <Send className="size-3.5 mr-1.5" />
+                  {sendingTestEmail ? "发送中..." : "发送测试邮件"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* 3. Real-time Admin Alerts */}
+        <TabsContent value="alerts" className="space-y-5">
+          <div className="rounded-xl border border-border/70 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <Bell className="size-4 text-primary" />
+                <div>
+                  <div className="text-sm font-semibold">站长实时运营与风控告警</div>
+                  <p className="text-xs text-muted-foreground">
+                    支持 Telegram Bot 与飞书 / 企业微信 / 钉钉群机器人 Webhook，第一时间掌握收款到账、兑换失败与上游余额不足
+                  </p>
+                </div>
+              </div>
+              <Switch
+                checked={siteOps.notify_enabled}
+                onCheckedChange={(v) => setSiteOps({ ...siteOps, notify_enabled: v })}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Telegram Bot Token（AES 加密存储）</Label>
+                <Input
+                  value={siteOps.telegram_bot_token}
+                  onChange={(e) => setSiteOps({ ...siteOps, telegram_bot_token: e.target.value })}
+                  placeholder="123456:ABC-DEF...（保持 ****** 不修改）"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Telegram Chat ID</Label>
+                <Input
+                  value={siteOps.telegram_chat_id}
+                  onChange={(e) => setSiteOps({ ...siteOps, telegram_chat_id: e.target.value })}
+                  placeholder="你的个人 ID 或群组 -100..."
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label className="text-xs">群机器人 Webhook URL（自动识别飞书 / 企微 / 钉钉，AES 加密存储）</Label>
+                <Input
+                  value={siteOps.webhook_url}
+                  onChange={(e) => setSiteOps({ ...siteOps, webhook_url: e.target.value })}
+                  placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/... 或企微/钉钉 Webhook"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div className="flex items-center justify-between rounded-lg border px-3 py-2.5">
+                <div>
+                  <div className="text-xs font-medium">新订单到账通知</div>
+                  <div className="text-[11px] text-muted-foreground">每次付款成功自动推送</div>
+                </div>
+                <Switch
+                  checked={siteOps.notify_on_order_paid}
+                  onCheckedChange={(v) => setSiteOps({ ...siteOps, notify_on_order_paid: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between rounded-lg border px-3 py-2.5">
+                <div>
+                  <div className="text-xs font-medium">激活/充值失败告警</div>
+                  <div className="text-[11px] text-muted-foreground">便于及时排查通道与风控</div>
+                </div>
+                <Switch
+                  checked={siteOps.notify_on_redeem_failed}
+                  onCheckedChange={(v) => setSiteOps({ ...siteOps, notify_on_redeem_failed: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between rounded-lg border px-3 py-2.5">
+                <div>
+                  <div className="text-xs font-medium">上游钱包低余额预警</div>
+                  <div className="text-[11px] text-muted-foreground">每 15 分钟巡检，6 小时去重</div>
+                </div>
+                <Switch
+                  checked={siteOps.notify_on_low_balance}
+                  onCheckedChange={(v) => setSiteOps({ ...siteOps, notify_on_low_balance: v })}
+                />
+              </div>
+            </div>
+
+            <div className="max-w-xs space-y-1.5">
+              <Label className="text-xs">上游余额告警阈值 (USD)</Label>
+              <Input
+                type="number"
+                step="1"
+                min={1}
+                value={siteOps.low_balance_threshold_usd}
+                onChange={(e) =>
+                  setSiteOps({ ...siteOps, low_balance_threshold_usd: Number(e.target.value) || 20 })
+                }
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-border/60">
+              <Button size="sm" onClick={() => saveSiteSettings("告警通知配置已加密保存")} disabled={savingSite}>
+                <Save className="size-3.5 mr-1.5" />
+                {savingSite ? "保存中..." : "加密保存告警配置"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleTestAlert}
+                disabled={sendingTestAlert}
+              >
+                <Send className="size-3.5 mr-1.5" />
+                {sendingTestAlert ? "推送中..." : "发送测试告警"}
+              </Button>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* 4. Payments */}
         <TabsContent value="payments" className="space-y-5">
           {/* Manual Mock */}
           <div className="rounded-xl border border-border/70 p-5 flex items-center justify-between gap-4">
@@ -290,6 +815,7 @@ export default function AdminSettingsPage() {
           </div>
         </TabsContent>
 
+        {/* 5. Admin Password */}
         <TabsContent value="security">
           <div className="rounded-xl border border-border/70 p-6 max-w-md space-y-4">
             <div className="flex items-center gap-2 text-sm font-semibold">
@@ -311,6 +837,7 @@ export default function AdminSettingsPage() {
           </div>
         </TabsContent>
 
+        {/* 6. Audit Logs */}
         <TabsContent value="audit">
           <DataTableFrame>
             <TableHeader className="bg-muted/30">

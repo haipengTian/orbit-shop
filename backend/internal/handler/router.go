@@ -8,13 +8,14 @@ import (
 	"gorm.io/gorm"
 
 	"orbit-shop/backend/internal/config"
+	"orbit-shop/backend/internal/notify"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/payment"
 	"orbit-shop/backend/internal/service"
 	"orbit-shop/backend/internal/zovocard"
 )
 
-func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client, payMgr *payment.Manager, shopSvc *service.ShopService, redeemSvc *service.RedeemService) *gin.Engine {
+func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client, payMgr *payment.Manager, shopSvc *service.ShopService, redeemSvc *service.RedeemService, notifyMgr *notify.Manager) *gin.Engine {
 	if cfg.AppEnv == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -30,9 +31,9 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 		c.Next()
 	})
 
-	shopH := NewShopHandler(shopSvc, payMgr)
+	shopH := NewShopHandler(shopSvc, payMgr, notifyMgr)
 	redeemH := NewRedeemHandler(db, cfg, redeemSvc, orbit, zovo)
-	adminH := NewAdminHandler(db, cfg, orbit, zovo, shopSvc, redeemSvc)
+	adminH := NewAdminHandler(db, cfg, orbit, zovo, shopSvc, redeemSvc, notifyMgr)
 	zovoH := NewZovoHandler(db, cfg, zovo, redeemSvc)
 
 	orderLimiter := NewRateLimiter(20, time.Minute)
@@ -53,9 +54,11 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 		// Public Storefront
 		shop := api.Group("/shop")
 		{
+			shop.GET("/site-config", shopH.GetSiteConfig)
 			shop.GET("/products", shopH.ListProducts)
 			shop.GET("/products/:slug", shopH.GetProduct)
 			shop.GET("/payment-channels", shopH.ListPaymentChannels)
+			shop.POST("/coupons/validate", orderLimiter.Middleware("coupon_validate"), shopH.ValidateCoupon)
 			shop.POST("/orders", orderLimiter.Middleware("shop_order"), shopH.CreateOrder)
 			shop.POST("/orders/query", orderLimiter.Middleware("shop_query"), shopH.QueryOrder)
 		}
@@ -157,6 +160,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			admin.GET("/routing/preview", adminH.PreviewAutoRoute)
 
 			admin.GET("/cdks", adminH.ListCDKs)
+			admin.GET("/cdks/export", adminH.ExportCDKsCSV)
 			admin.POST("/cdks/generate", adminH.GenerateCDKs)
 			admin.PATCH("/cdks/:id/status", adminH.UpdateCDKStatus)
 
@@ -166,7 +170,19 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			admin.DELETE("/card-pool/:id", adminH.RemoveCardFromPool)
 
 			admin.GET("/orders", adminH.ListShopOrders)
+			admin.GET("/orders/export", adminH.ExportOrdersCSV)
 			admin.POST("/orders/:orderNo/deliver", adminH.ManualMarkOrderPaid)
+			admin.POST("/orders/:orderNo/refund", adminH.RefundShopOrder)
+
+			admin.GET("/coupons", adminH.ListCoupons)
+			admin.POST("/coupons", adminH.UpsertCoupon)
+			admin.PUT("/coupons/:id", adminH.UpsertCoupon)
+			admin.DELETE("/coupons/:id", adminH.DeleteCoupon)
+
+			admin.GET("/site-settings", adminH.GetSiteSettings)
+			admin.PUT("/site-settings", adminH.UpdateSiteSettings)
+			admin.POST("/site-settings/test-email", adminH.TestSMTPEmail)
+			admin.POST("/site-settings/test-alert", adminH.TestAdminAlert)
 
 			admin.GET("/redemptions", adminH.ListRedemptions)
 			admin.POST("/redemptions/:orderNo/reconcile", adminH.ForceReconcileRedemption)

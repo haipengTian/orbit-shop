@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 import { apiRequest, RedeemStatusResponse, CaptchaChallenge } from "@/lib/api";
 import { ShopThemePicker, useShopTheme } from "@/components/shop/shop-theme";
+import { FloatingSupportWidget, SiteAnnouncementBar } from "@/components/shop/site-chrome";
 
 interface RedeemPlan {
   product_id: number;
@@ -257,11 +258,51 @@ function RedeemConsoleInner() {
   const [submitting, setSubmitting] = useState(false);
   const [solvingNativeCaptcha, setSolvingNativeCaptcha] = useState(false);
 
-  // Active order & ephemeral redeem token (NEVER persisted to localStorage!)
+  // Active order & ephemeral redeem token (ONLY orderNo + redeemToken stored in sessionStorage for refresh recovery; NEVER Session JSON or Captcha URL)
   const [statusData, setStatusData] = useState<RedeemStatusResponse | null>(null);
   const [redeemToken, setRedeemToken] = useState<string>("");
   const [polling, setPolling] = useState(false);
+  const [elapsedSecs, setElapsedSecs] = useState(0);
   const seenCaptchaIdsRef = useRef<Set<string>>(new Set());
+
+  // Resume active redemption tracking if customer refreshed the tab mid-activation
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem("guapi_active_redeem");
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { orderNo?: string; token?: string };
+      if (!saved.orderNo || !saved.token) return;
+      setRedeemToken(saved.token);
+      apiRequest<RedeemStatusResponse>(
+        `/api/v1/redeem/orders/${encodeURIComponent(saved.orderNo)}`,
+        { headers: { "X-Redeem-Token": saved.token } }
+      )
+        .then((res) => {
+          setStatusData(res);
+          if (res.order.status === "succeeded" || res.order.status === "failed") {
+            window.sessionStorage.removeItem("guapi_active_redeem");
+          }
+        })
+        .catch(() => {
+          window.sessionStorage.removeItem("guapi_active_redeem");
+        });
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Elapsed timer while an order is actively processing
+  useEffect(() => {
+    const order = statusData?.order;
+    if (!order || order.status === "succeeded" || order.status === "failed") {
+      return;
+    }
+    const startMs = new Date(order.created_at).getTime() || Date.now();
+    const tick = () => setElapsedSecs(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [statusData?.order]);
 
   // Lookup modal state
   const [lookupOpen, setLookupOpen] = useState(false);
@@ -351,11 +392,37 @@ function RedeemConsoleInner() {
     [selectedPlan?.service_code]
   );
 
-  // Local in-memory credential preview (never sent anywhere or stored)
+  // Local in-memory credential format self-check (never sent anywhere or stored)
   const parsedSession = useMemo(() => {
     const raw = sessionText.trim();
     if (!raw) return { valid: false, email: "", hint: "" };
+    const fam = normalizeServiceFamily(selectedPlan?.service_code);
     if (!credMeta.isGPT) {
+      if (fam === "claude" && !raw.includes("sk-ant-")) {
+        return { valid: false, email: "", hint: "Claude 凭据通常包含 sk-ant-...，请确认复制的是 claude.ai 的 sessionKey" };
+      }
+      if (fam === "opencode" && !raw.includes("st_")) {
+        return { valid: false, email: "", hint: "opencode 凭据需包含 __Host-console_session 的 st_... 令牌" };
+      }
+      if (fam === "grok" && raw.length < 20) {
+        return { valid: false, email: "", hint: "Grok sso Cookie 长度过短，请检查是否复制完整（eyJ...）" };
+      }
+      if (fam === "x" && raw.length < 16) {
+        return { valid: false, email: "", hint: "X auth_token 长度过短，请检查是否复制完整" };
+      }
+      if (fam === "gemini") {
+        if (raw.startsWith("{") || raw.startsWith("[")) {
+          try {
+            JSON.parse(raw);
+            return { valid: true, email: "已识别 Google Cookie JSON", hint: "" };
+          } catch {
+            return { valid: false, email: "", hint: "Google Cookie JSON 格式不完整，请全选重新复制" };
+          }
+        }
+        if (!raw.includes("----") && !raw.includes("SID=")) {
+          return { valid: false, email: "", hint: "请粘贴 Google Cookie JSON，或按「邮箱----密码」格式填写" };
+        }
+      }
       if (raw.includes("----")) {
         const maybeEmail = raw.split("----")[0]?.trim() || "";
         return {
@@ -366,7 +433,7 @@ function RedeemConsoleInner() {
       }
       return {
         valid: true,
-        email: `${(selectedPlan?.service_code || "AI").toUpperCase()} 凭据已就绪`,
+        email: `${(selectedPlan?.service_code || "AI").toUpperCase()} 凭据格式校验通过`,
         hint: "",
       };
     }
@@ -391,6 +458,11 @@ function RedeemConsoleInner() {
     if (!order) return;
     if (order.status === "succeeded" || order.status === "failed") {
       setPolling(false);
+      try {
+        window.sessionStorage.removeItem("guapi_active_redeem");
+      } catch {
+        // ignore
+      }
       return;
     }
 
@@ -467,6 +539,16 @@ function RedeemConsoleInner() {
       setStatusData(res);
       if (res.redeem_token) {
         setRedeemToken(res.redeem_token);
+        if (res.order.status !== "succeeded" && res.order.status !== "failed") {
+          try {
+            window.sessionStorage.setItem(
+              "guapi_active_redeem",
+              JSON.stringify({ orderNo: res.order.client_order_no, token: res.redeem_token })
+            );
+          } catch {
+            // ignore
+          }
+        }
       }
       setSessionText("");
       if (res.order.status === "failed") {
@@ -500,6 +582,16 @@ function RedeemConsoleInner() {
       setStatusData(res);
       if (res.redeem_token) {
         setRedeemToken(res.redeem_token);
+        if (res.order.status !== "succeeded" && res.order.status !== "failed") {
+          try {
+            window.sessionStorage.setItem(
+              "guapi_active_redeem",
+              JSON.stringify({ orderNo: res.order.client_order_no, token: res.redeem_token })
+            );
+          } catch {
+            // ignore
+          }
+        }
       }
       setLookupOpen(false);
       toast.success("已加载最新订单状态");
@@ -625,6 +717,7 @@ function RedeemConsoleInner() {
       data-shop-theme={theme}
       className="shop-shell redeem-shell min-h-screen bg-[#090807] text-[#f5efe6] relative overflow-x-hidden selection:bg-amber-500/30 selection:text-amber-100 transition-colors duration-300"
     >
+      <SiteAnnouncementBar />
       {/* Subtle Warm Top Radial Glow matching Image 1 */}
       <div
         className="pointer-events-none fixed inset-x-0 top-0 h-[360px] opacity-55"
@@ -948,6 +1041,73 @@ function RedeemConsoleInner() {
                   </div>
                 </div>
 
+                {/* 4-Step Visual Progress Bar */}
+                {(() => {
+                  const st = activeOrder.status;
+                  const stage = activeOrder.stage || "";
+                  const activeStep =
+                    st === "succeeded"
+                      ? 4
+                      : st === "awaiting_captcha" || stage === "awaiting_captcha" || stage === "native_captcha"
+                        ? 3
+                        : st === "processing" || st === "reconciling"
+                          ? 3
+                          : st === "allocating_card"
+                            ? 2
+                            : 1;
+                  const steps = [
+                    { n: 1, label: "核验卡密" },
+                    { n: 2, label: "匹配通道" },
+                    { n: 3, label: st === "awaiting_captcha" ? "等待验证" : "开通订阅" },
+                    { n: 4, label: st === "failed" ? "已释放" : "开通完成" },
+                  ];
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-4 gap-2">
+                        {steps.map((item) => {
+                          const done = st === "succeeded" || item.n < activeStep;
+                          const current = st !== "succeeded" && st !== "failed" && item.n === activeStep;
+                          const failedStep = st === "failed" && item.n === 4;
+                          return (
+                            <div key={item.n} className="space-y-1">
+                              <div
+                                className={`h-1.5 rounded-full transition-all ${
+                                  failedStep
+                                    ? "bg-red-400"
+                                    : done
+                                      ? "bg-emerald-400"
+                                      : current
+                                        ? "bg-amber-400 animate-pulse"
+                                        : "bg-white/10"
+                                }`}
+                              />
+                              <div
+                                className={`text-[10px] font-medium truncate ${
+                                  failedStep
+                                    ? "text-red-300"
+                                    : done
+                                      ? "text-emerald-300"
+                                      : current
+                                        ? "text-amber-200"
+                                        : "text-zinc-500"
+                                }`}
+                              >
+                                {item.n}. {item.label}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {st !== "succeeded" && st !== "failed" && (
+                        <div className="text-[11px] font-mono text-zinc-400 flex items-center justify-between">
+                          <span>系统正在实时追踪进度（刷新页面不会丢失）</span>
+                          <span>已耗时 {elapsedSecs}s</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {activeZovoNativeCaptcha && (
                   <div className="rounded-xl border border-amber-400/60 bg-amber-500/12 p-4 space-y-3">
                     <div className="flex items-start gap-2.5">
@@ -1253,6 +1413,7 @@ function RedeemConsoleInner() {
           </div>
         </div>
       )}
+      <FloatingSupportWidget />
     </div>
   );
 }

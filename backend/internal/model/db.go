@@ -50,6 +50,11 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
+	if cfg.DBDSN == ":memory:" {
+		if sqlDB, sErr := db.DB(); sErr == nil {
+			sqlDB.SetMaxOpenConns(1)
+		}
+	}
 
 	if err := db.AutoMigrate(
 		&AdminUser{},
@@ -65,6 +70,8 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		&ProxyOrderItem{},
 		&WebhookEventLog{},
 		&AuditLog{},
+		&SiteSetting{},
+		&Coupon{},
 	); err != nil {
 		return nil, fmt.Errorf("auto migrate: %w", err)
 	}

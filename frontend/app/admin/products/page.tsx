@@ -140,6 +140,7 @@ const emptyProduct: Partial<Product> = {
   notice_markdown: "",
   support_markdown: "",
   show_in_redeem: true,
+  is_hot: false,
   enabled: true,
   sort_order: 100,
 };
@@ -545,7 +546,14 @@ export default function AdminProductsPage() {
             products.map((p) => (
               <TableRow key={p.id} className="border-dashed group hover:bg-muted/40">
                 <TableCell className="px-4 py-3">
-                  <div className="text-sm font-medium text-foreground">{p.title}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-medium text-foreground">{p.title}</span>
+                    {p.is_hot && (
+                      <Badge className="text-[10px] px-1.5 py-0 bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 hover:bg-rose-500/15">
+                        热销
+                      </Badge>
+                    )}
+                  </div>
                   <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
                     <span>{p.category}</span>
                     <span>·</span>
@@ -1241,6 +1249,16 @@ export default function AdminProductsPage() {
                 <Switch
                   checked={Boolean(editing.show_in_redeem)}
                   onCheckedChange={(v) => setEditing({ ...editing, show_in_redeem: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between border rounded-lg px-3 py-2 sm:col-span-2">
+                <div>
+                  <Label className="text-xs">热销推荐角标 (Hot)</Label>
+                  <div className="text-[10px] text-muted-foreground">开启后在前台商品档位与卡片上显示醒目的「热 / 热销」标识</div>
+                </div>
+                <Switch
+                  checked={Boolean(editing.is_hot)}
+                  onCheckedChange={(v) => setEditing({ ...editing, is_hot: v })}
                 />
               </div>
               <div className="space-y-1.5 sm:col-span-2">

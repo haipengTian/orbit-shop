@@ -69,6 +69,7 @@ type Product struct {
 	NoticeMarkdown    string    `gorm:"type:text" json:"notice_markdown"`
 	SupportMarkdown   string    `gorm:"type:text" json:"support_markdown"`
 	ShowInRedeem      bool      `gorm:"default:true;not null" json:"show_in_redeem"`
+	IsHot             bool      `gorm:"default:false;not null" json:"is_hot"`
 	Enabled           bool      `gorm:"default:true;not null;index" json:"enabled"`
 	SortOrder           int            `gorm:"default:100;not null" json:"sort_order"`
 	CreatedAt           time.Time      `json:"created_at"`
@@ -105,6 +106,8 @@ type ShopOrder struct {
 	TotalAmount       string     `gorm:"type:decimal(12,2);not null" json:"total_amount"`
 	UnitCostCNY       string     `gorm:"size:32" json:"unit_cost_cny"`
 	TotalCostCNY      string     `gorm:"size:32" json:"total_cost_cny"`
+	CouponCode        string     `gorm:"size:64;index" json:"coupon_code"`
+	DiscountAmount    string     `gorm:"size:32" json:"discount_amount"`
 	BuyerEmail        string     `gorm:"size:160;index;not null" json:"buyer_email"`
 	QueryPasswordHash string     `gorm:"size:255;not null" json:"-"`
 	PaymentProvider   string     `gorm:"size:32;not null" json:"payment_provider"`
@@ -115,6 +118,8 @@ type ShopOrder struct {
 	QRCode            string     `gorm:"type:text" json:"qr_code,omitempty"`
 	PaidAt            *time.Time `json:"paid_at"`
 	DeliveredAt       *time.Time `json:"delivered_at"`
+	RefundedAt        *time.Time `json:"refunded_at"`
+	RefundReason      string     `gorm:"size:255" json:"refund_reason"`
 	ExpiresAt         time.Time  `gorm:"index;not null" json:"expires_at"`
 	ClientIP          string     `gorm:"size:64" json:"client_ip"`
 	CreatedAt         time.Time  `json:"created_at"`
@@ -272,4 +277,30 @@ type AuditLog struct {
 	ClientIP   string    `gorm:"size:64" json:"client_ip"`
 	DetailJSON string    `gorm:"type:text" json:"detail_json"`
 	CreatedAt  time.Time `gorm:"index" json:"created_at"`
+}
+
+// SiteSetting stores site-wide public storefront configuration and encrypted SMTP / alert credentials.
+type SiteSetting struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Key       string    `gorm:"size:64;uniqueIndex;not null" json:"key"` // default
+	PublicJSON string   `gorm:"type:text" json:"public_json"`
+	SecretEnc string    `gorm:"type:text" json:"-"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Coupon stores promotional discount codes for storefront checkout.
+type Coupon struct {
+	ID            uint       `gorm:"primaryKey" json:"id"`
+	Code          string     `gorm:"size:64;uniqueIndex;not null" json:"code"`
+	Title         string     `gorm:"size:128" json:"title"`
+	DiscountType  string     `gorm:"size:16;default:fixed;not null" json:"discount_type"` // fixed | percent
+	DiscountValue string     `gorm:"size:32;not null" json:"discount_value"`
+	MinAmountCNY  string     `gorm:"size:32;default:0" json:"min_amount_cny"`
+	MaxUses       int        `gorm:"default:0;not null" json:"max_uses"` // 0 = unlimited
+	UsedCount     int        `gorm:"default:0;not null" json:"used_count"`
+	ProductID     uint       `gorm:"default:0;not null;index" json:"product_id"` // 0 = all products
+	ExpiresAt     *time.Time `json:"expires_at"`
+	Enabled       bool       `gorm:"default:true;not null;index" json:"enabled"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }

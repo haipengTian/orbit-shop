@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Check, Palette } from "lucide-react";
+import { FloatingSupportWidget, SiteAnnouncementBar } from "@/components/shop/site-chrome";
 import { cn } from "@/lib/utils";
 
 export type ShopThemeId = "obsidian" | "porcelain" | "linen" | "aurora";
@@ -239,7 +240,9 @@ export function ShopShell({
         className
       )}
     >
+      <SiteAnnouncementBar />
       {children}
+      <FloatingSupportWidget />
     </div>
   );
 }

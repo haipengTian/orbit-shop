@@ -16,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ShopThemePicker, useShopTheme } from "@/components/shop/shop-theme";
+import { LegalPolicyTriggers } from "@/components/shop/site-chrome";
 import { cn } from "@/lib/utils";
 
 interface StorefrontHeaderProps {
@@ -240,7 +241,7 @@ export function StorefrontFooter() {
           <span className="text-zinc-700">·</span>
           <span className="text-[11px] text-zinc-500">24h 自动发卡 · 即时交付</span>
         </div>
-        <div className="flex items-center gap-5">
+        <div className="flex flex-wrap items-center gap-5">
           <Link href="/" className="hover:text-zinc-200 transition-colors">
             商店首页
           </Link>
@@ -250,6 +251,7 @@ export function StorefrontFooter() {
           <Link href="/orders" className="hover:text-zinc-200 transition-colors">
             订单查询
           </Link>
+          <LegalPolicyTriggers />
           <Link href="/admin" className="hover:text-zinc-200 transition-colors">
             管理后台
           </Link>

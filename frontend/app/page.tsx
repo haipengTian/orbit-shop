@@ -598,6 +598,11 @@ export default function StorefrontPage() {
                                       >
                                         {isSelected && <Check className="size-3 shrink-0" />}
                                         <span className="whitespace-nowrap">{label}</span>
+                                        {item.is_hot && (
+                                          <span className="rounded bg-rose-500/20 px-1 py-0.2 text-[9px] font-semibold text-rose-400">
+                                            热
+                                          </span>
+                                        )}
                                         <span
                                           className={cn(
                                             "font-mono text-[11px] tabular-nums",
@@ -741,9 +746,16 @@ export default function StorefrontPage() {
 
                     <div className="px-1.5 pt-3 pb-1 flex-1 flex flex-col justify-between gap-3">
                       <div className="space-y-2">
-                        <h2 className="text-[14px] font-semibold tracking-tight text-white leading-snug line-clamp-1">
-                          {p.title}
-                        </h2>
+                        <div className="flex items-center justify-between gap-2">
+                          <h2 className="text-[14px] font-semibold tracking-tight text-white leading-snug line-clamp-1">
+                            {p.title}
+                          </h2>
+                          {p.is_hot && (
+                            <span className="shrink-0 rounded-full bg-rose-500/15 border border-rose-400/30 px-1.5 py-0.5 text-[9px] font-semibold text-rose-400">
+                              热销
+                            </span>
+                          )}
+                        </div>
 
                         <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 tabular-nums">
                           <div className="flex items-center gap-1.5">

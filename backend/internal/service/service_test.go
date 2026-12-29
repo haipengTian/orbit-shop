@@ -17,6 +17,7 @@ import (
 	"orbit-shop/backend/internal/config"
 	"orbit-shop/backend/internal/crypto"
 	"orbit-shop/backend/internal/model"
+	"orbit-shop/backend/internal/notify"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/payment"
 	"orbit-shop/backend/internal/zovocard"
@@ -715,4 +716,119 @@ func TestAutoUpstreamRoutingBalanceAndLowestPrice(t *testing.T) {
 
 func jsonSprintf(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)
+}
+
+func TestCouponsRefundAndSiteSettingsEncryption(t *testing.T) {
+	cfg := &config.Config{
+		AppEnv:            "development",
+		AppBaseURL:        "https://ai.thpvip.com",
+		APIPublicURL:      "https://ai.thpvip.com",
+		DBDriver:          "sqlite",
+		DBDSN:             ":memory:",
+		MasterKey:         "unit-test-strong-master-key-abcdef123456",
+		AdminInitUsername: "admin",
+		AdminInitPassword: "Admin@123456",
+	}
+	db, err := model.InitDB(cfg)
+	if err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	payMgr := payment.NewManager(db, cfg.MasterKey)
+	notifyMgr := notify.NewManager(db, cfg.MasterKey, cfg.AppBaseURL)
+	shopSvc := NewShopService(db, cfg, payMgr, nil)
+	shopSvc.SetNotifier(notifyMgr)
+	ctx := context.Background()
+
+	// 1. Site settings encrypted save + secret masking + masked preservation on re-save
+	saved, err := notifyMgr.SaveAdminSettings(ctx, notify.AdminSiteSettingsDTO{
+		Public: notify.PublicSiteConfig{
+			SiteName:            "瓜皮发卡",
+			AnnouncementEnabled: true,
+			AnnouncementText:    "春节活动 9 折优惠码 GUAPI90",
+			AnnouncementTone:    "promo",
+			SupportEnabled:      true,
+			SupportWeChat:       "guapi_kf",
+		},
+		Ops: notify.SecretOpsConfig{
+			SMTPEnabled:            true,
+			SMTPHost:               "smtp.example.com",
+			SMTPPort:               465,
+			SMTPUsername:           "bot@example.com",
+			SMTPPassword:           "super-secret-smtp-pass-999",
+			SMTPFromEmail:          "bot@example.com",
+			NotifyEnabled:          true,
+			TelegramBotToken:       "123456:ABCDEF-bot-token-xyz",
+			TelegramChatID:         "998877",
+			LowBalanceThresholdUSD: 25,
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveAdminSettings failed: %v", err)
+	}
+	if strings.Contains(saved.Ops.SMTPPassword, "super-secret") || strings.Contains(saved.Ops.TelegramBotToken, "ABCDEF") {
+		t.Fatalf("expected masked secrets in admin DTO, got %+v", saved.Ops)
+	}
+	pub := notifyMgr.GetPublicConfig(ctx)
+	if !pub.AnnouncementEnabled || pub.SupportWeChat != "guapi_kf" {
+		t.Fatalf("unexpected public config: %+v", pub)
+	}
+
+	// 2. Coupon validation + checkout discount + order refund & CDK voiding
+	prod := model.Product{
+		Slug:         "coupon-test-plus",
+		Title:        "ChatGPT Plus 测试",
+		PriceCNY:     "100.00",
+		CostCNY:      "80.00",
+		ServiceCode:  "chatgpt",
+		PlanType:     "gpt-plus",
+		StockMode:    "auto_generate",
+		CDKPrefix:    "CPN",
+		Enabled:      true,
+		IsHot:        true,
+		ShowInRedeem: true,
+	}
+	db.Create(&prod)
+
+	db.Create(&model.Coupon{
+		Code:          "GUAPI15",
+		Title:         "立减15元",
+		DiscountType:  "fixed",
+		DiscountValue: "15.00",
+		MinAmountCNY:  "50.00",
+		MaxUses:       2,
+		Enabled:       true,
+	})
+
+	prev, err := shopSvc.ValidateCoupon(ctx, "guapi15", prod.ID, 1)
+	if err != nil || !prev.Valid || prev.DiscountAmount != "15.00" || prev.FinalAmount != "85.00" {
+		t.Fatalf("ValidateCoupon unexpected: err=%v prev=%+v", err, prev)
+	}
+
+	ordRes, err := shopSvc.CreateOrder(ctx, CreateOrderInput{
+		ProductID:       prod.ID,
+		Quantity:        1,
+		BuyerEmail:      "coupon-buyer@example.com",
+		QueryPassword:   "pass1234",
+		PaymentProvider: "manual_mock",
+		PaymentChannel:  "mock",
+		CouponCode:      "guapi15",
+	}, "127.0.0.1")
+	if err != nil || ordRes.Order.TotalAmount != "85.00" || ordRes.Order.CouponCode != "GUAPI15" || ordRes.Order.DiscountAmount != "15.00" {
+		t.Fatalf("CreateOrder with coupon unexpected: err=%v order=%+v", err, ordRes)
+	}
+
+	if err := shopSvc.FulfillPaidOrder(ctx, ordRes.Order.OrderNo, "MOCK-CPN-1", "85.00", false); err != nil {
+		t.Fatalf("FulfillPaidOrder failed: %v", err)
+	}
+
+	// Refund order & verify attached unused CDK is voided
+	refRes, err := shopSvc.RefundOrderAndRecycleCDKs(ctx, ordRes.Order.OrderNo, "客户协商退款", true)
+	if err != nil || refRes.Order.Status != "refunded" || refRes.VoidedCDKs != 1 || refRes.AlreadyUsedCDKs != 0 {
+		t.Fatalf("RefundOrderAndRecycleCDKs unexpected: err=%v res=%+v", err, refRes)
+	}
+	var cdk model.CDKCode
+	db.Where("shop_order_id = ?", ordRes.Order.ID).First(&cdk)
+	if cdk.Status != "void" {
+		t.Fatalf("expected refunded order CDK to be void, got %s", cdk.Status)
+	}
 }

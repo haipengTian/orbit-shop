@@ -128,23 +128,38 @@ export default function AdminCDKsPage() {
     URL.revokeObjectURL(url);
   }
 
+  function exportCSV() {
+    const qs = new URLSearchParams({
+      status: statusFilter,
+      product_id: productFilter,
+    });
+    if (search.trim()) qs.set("search", search.trim());
+    window.open(`/api/v1/admin/cdks/export?${qs.toString()}`, "_blank");
+  }
+
   return (
     <div className="space-y-6 pb-8">
       <AdminPageHeader
         title="CDK 卡密库存管理"
         description={`批量生成高熵防枚举 CDK、一键导出发放给私域客户或供给发卡商城自动发货（共 ${total} 条）`}
         actions={
-          <Button
-            size="sm"
-            className="h-8 text-xs"
-            onClick={() => {
-              setGeneratedCodes([]);
-              setGenOpen(true);
-            }}
-          >
-            <Plus className="size-3.5 mr-1.5" />
-            批量生成 CDK
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" className="h-8 text-xs" onClick={exportCSV}>
+              <Download className="size-3.5 mr-1.5" />
+              导出 CSV
+            </Button>
+            <Button
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => {
+                setGeneratedCodes([]);
+                setGenOpen(true);
+              }}
+            >
+              <Plus className="size-3.5 mr-1.5" />
+              批量生成 CDK
+            </Button>
+          </div>
         }
       />
 
@@ -198,7 +213,7 @@ export default function AdminCDKsPage() {
             <TableHead className="px-4 text-xs">批次号</TableHead>
             <TableHead className="px-4 text-xs">状态</TableHead>
             <TableHead className="px-4 text-xs">备注</TableHead>
-            <TableHead className="sticky right-0 bg-muted/30 px-4 text-center text-xs w-24">操作</TableHead>
+            <TableHead className="sticky right-0 z-20 bg-muted px-4 text-center text-xs w-24 shadow-[-4px_0_8px_-2px_rgba(0,0,0,0.08)]">操作</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>

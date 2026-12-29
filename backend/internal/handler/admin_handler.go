@@ -16,6 +16,7 @@ import (
 	"orbit-shop/backend/internal/config"
 	"orbit-shop/backend/internal/crypto"
 	"orbit-shop/backend/internal/model"
+	"orbit-shop/backend/internal/notify"
 	"orbit-shop/backend/internal/orbitcard"
 	"orbit-shop/backend/internal/service"
 	"orbit-shop/backend/internal/zovocard"
@@ -28,10 +29,11 @@ type AdminHandler struct {
 	zovo         *zovocard.Client
 	shop         *service.ShopService
 	redeem       *service.RedeemService
+	notifyMgr    *notify.Manager
 	loginLockout *LoginLockout
 }
 
-func NewAdminHandler(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client, shop *service.ShopService, redeem *service.RedeemService) *AdminHandler {
+func NewAdminHandler(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *zovocard.Client, shop *service.ShopService, redeem *service.RedeemService, notifyMgr *notify.Manager) *AdminHandler {
 	return &AdminHandler{
 		db:           db,
 		cfg:          cfg,
@@ -39,6 +41,7 @@ func NewAdminHandler(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, z
 		zovo:         zovo,
 		shop:         shop,
 		redeem:       redeem,
+		notifyMgr:    notifyMgr,
 		loginLockout: NewLoginLockout(),
 	}
 }
@@ -963,7 +966,67 @@ func (h *AdminHandler) ListShopOrders(c *gin.Context) {
 	q.Count(&total)
 	var list []model.ShopOrder
 	q.Order("id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list)
-	okJSON(c, gin.H{"list": list, "total": total, "page": page, "page_size": pageSize})
+
+	// Enrich each order with attached CDKs & linked redemption status for 1-glance support triage
+	orderIDs := make([]uint, 0, len(list))
+	for _, o := range list {
+		orderIDs = append(orderIDs, o.ID)
+	}
+	type linkedCDK struct {
+		Code             string `json:"code"`
+		Status           string `json:"status"`
+		RedeemOrderNo    string `json:"redeem_order_no,omitempty"`
+		RedeemStatus     string `json:"redeem_status,omitempty"`
+		TargetEmail      string `json:"target_email,omitempty"`
+		UpstreamProvider string `json:"upstream_provider,omitempty"`
+	}
+	cdkMap := map[uint][]linkedCDK{}
+	if len(orderIDs) > 0 {
+		var cdks []model.CDKCode
+		h.db.Where("shop_order_id IN ?", orderIDs).Order("id ASC").Find(&cdks)
+		redeemIDs := make([]uint, 0)
+		for _, ck := range cdks {
+			if ck.RedemptionOrderID != nil && *ck.RedemptionOrderID > 0 {
+				redeemIDs = append(redeemIDs, *ck.RedemptionOrderID)
+			}
+		}
+		redeemByID := map[uint]model.RedemptionOrder{}
+		if len(redeemIDs) > 0 {
+			var rOrders []model.RedemptionOrder
+			h.db.Where("id IN ?", redeemIDs).Find(&rOrders)
+			for _, ro := range rOrders {
+				redeemByID[ro.ID] = ro
+			}
+		}
+		for _, ck := range cdks {
+			if ck.ShopOrderID == nil {
+				continue
+			}
+			item := linkedCDK{Code: ck.Code, Status: ck.Status}
+			if ck.RedemptionOrderID != nil {
+				if ro, ok := redeemByID[*ck.RedemptionOrderID]; ok {
+					item.RedeemOrderNo = ro.ClientOrderNo
+					item.RedeemStatus = ro.Status
+					item.TargetEmail = ro.TargetEmail
+					item.UpstreamProvider = ro.UpstreamProvider
+				}
+			}
+			cdkMap[*ck.ShopOrderID] = append(cdkMap[*ck.ShopOrderID], item)
+		}
+	}
+
+	type enrichedOrder struct {
+		model.ShopOrder
+		LinkedCDKs []linkedCDK `json:"linked_cdks,omitempty"`
+	}
+	out := make([]enrichedOrder, 0, len(list))
+	for _, o := range list {
+		out = append(out, enrichedOrder{
+			ShopOrder:  o,
+			LinkedCDKs: cdkMap[o.ID],
+		})
+	}
+	okJSON(c, gin.H{"list": out, "total": total, "page": page, "page_size": pageSize})
 }
 
 func (h *AdminHandler) ManualMarkOrderPaid(c *gin.Context) {

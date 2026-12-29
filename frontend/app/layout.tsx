@@ -9,12 +9,18 @@ import { NotificationSettingsProvider } from "@/contexts/notification-settings-c
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "瓜皮发卡 · 数字卡密商城与 AI 订阅激活控制台",
-  description: "瓜皮发卡 · 集客户端发卡商城、CDK 自助订阅激活控制台与 Orbitcard 资金卡务管理后台于一体的安全平台",
+  title: "瓜皮发卡 · AI 会员自助直充与数字卡密商城",
+  description:
+    "瓜皮发卡提供 24 小时全自动发卡与 AI 会员自助直充服务，支持 ChatGPT、Gemini、Claude、Grok、Hermes、opencode 与静态住宅家宽 IP，免注册付款秒发。",
+  openGraph: {
+    title: "瓜皮发卡 · AI 会员自助直充与数字卡密商城",
+    description:
+      "免注册下单秒发卡密，支持 ChatGPT、Gemini、Claude、Grok 等主流 AI 会员独立虚拟卡自助直充，失败自动退码。",
+    type: "website",
+    locale: "zh_CN",
+  },
   icons: {
-    icon: [
-      { url: "/brand-logo.png?v=3", type: "image/png" },
-    ],
+    icon: [{ url: "/brand-logo.png?v=3", type: "image/png" }],
     shortcut: [{ url: "/brand-logo.png?v=3", type: "image/png" }],
     apple: [{ url: "/brand-logo.png?v=3", type: "image/png" }],
   },
