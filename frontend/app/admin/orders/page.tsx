@@ -194,7 +194,14 @@ export default function AdminOrdersPage() {
             orders.map((o) => (
               <TableRow key={o.id} className="border-dashed group hover:bg-muted/40">
                 <TableCell className="px-4 py-2.5 text-xs">
-                  <div className="font-mono font-medium text-foreground">{o.order_no}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-medium text-foreground">{o.order_no}</span>
+                    {o.agent_name && (
+                      <span className="rounded bg-sky-500/12 border border-sky-500/25 px-1.5 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400">
+                        代理 · {o.agent_name}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">{o.buyer_email}</div>
                 </TableCell>
                 <TableCell className="px-4 py-2.5 text-xs">

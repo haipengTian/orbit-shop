@@ -49,6 +49,7 @@ type Product struct {
 	ProxyDays           int       `gorm:"default:30;not null" json:"proxy_days"`
 	NoAutoCardSwitch    bool      `gorm:"default:false;not null" json:"no_auto_card_switch"`
 	PriceCNY            string    `gorm:"type:decimal(12,2);not null" json:"price_cny"`
+	AgentPriceCNY       string    `gorm:"size:32" json:"agent_price_cny"`
 	CostCNY             string    `gorm:"size:32" json:"cost_cny"`
 	OriginalPriceCNY    string    `gorm:"size:32" json:"original_price_cny"`
 	CardMode            string    `gorm:"size:32;default:pool_or_create;not null" json:"card_mode"` // pool_only | pool_or_create | create_only
@@ -108,6 +109,8 @@ type ShopOrder struct {
 	TotalCostCNY      string     `gorm:"size:32" json:"total_cost_cny"`
 	CouponCode        string     `gorm:"size:64;index" json:"coupon_code"`
 	DiscountAmount    string     `gorm:"size:32" json:"discount_amount"`
+	AgentID           *uint      `gorm:"index" json:"agent_id,omitempty"`
+	AgentName         string     `gorm:"size:64" json:"agent_name,omitempty"`
 	BuyerEmail        string     `gorm:"size:160;index;not null" json:"buyer_email"`
 	QueryPasswordHash string     `gorm:"size:255;not null" json:"-"`
 	PaymentProvider   string     `gorm:"size:32;not null" json:"payment_provider"`
@@ -303,4 +306,31 @@ type Coupon struct {
 	Enabled       bool       `gorm:"default:true;not null;index" json:"enabled"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+// AgentAccount stores authorized B2B reseller / sales agent passcodes and wholesale discount tiers.
+type AgentAccount struct {
+	ID              uint           `gorm:"primaryKey" json:"id"`
+	Name            string         `gorm:"size:64;not null" json:"name"`
+	Code            string         `gorm:"size:64;uniqueIndex;not null" json:"code"`
+	TierName        string         `gorm:"size:32;default:金牌代理;not null" json:"tier_name"`
+	DiscountPercent string         `gorm:"size:16;default:85;not null" json:"discount_percent"` // e.g. 85 = 8.5折 when product.AgentPriceCNY is empty
+	Contact         string         `gorm:"size:128" json:"contact"`
+	Note            string         `gorm:"size:255" json:"note"`
+	Enabled         bool           `gorm:"default:true;not null;index" json:"enabled"`
+	LastLoginAt     *time.Time     `json:"last_login_at"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+	DeletedAt       gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// AgentSession tracks HttpOnly reseller portal sessions with SHA-256 hashed tokens.
+type AgentSession struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	TokenHash string    `gorm:"size:128;uniqueIndex;not null" json:"-"`
+	AgentID   uint      `gorm:"index;not null" json:"agent_id"`
+	IP        string    `gorm:"size:64" json:"ip"`
+	UserAgent string    `gorm:"size:255" json:"user_agent"`
+	ExpiresAt time.Time `gorm:"index;not null" json:"expires_at"`
+	CreatedAt time.Time `json:"created_at"`
 }

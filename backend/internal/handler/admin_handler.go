@@ -600,6 +600,13 @@ func (h *AdminHandler) UpsertProduct(c *gin.Context) {
 			return
 		}
 	}
+	in.AgentPriceCNY = strings.TrimSpace(in.AgentPriceCNY)
+	if in.AgentPriceCNY != "" {
+		if d, err := decimal.NewFromString(in.AgentPriceCNY); err != nil || d.IsNegative() {
+			errJSON(c, http.StatusBadRequest, "商品代理价必须为非负数字")
+			return
+		}
+	}
 	in.OriginalPriceCNY = strings.TrimSpace(in.OriginalPriceCNY)
 	if in.OriginalPriceCNY != "" {
 		if d, err := decimal.NewFromString(in.OriginalPriceCNY); err != nil || d.IsNegative() {

@@ -832,3 +832,95 @@ func TestCouponsRefundAndSiteSettingsEncryption(t *testing.T) {
 		t.Fatalf("expected refunded order CDK to be void, got %s", cdk.Status)
 	}
 }
+
+func TestAgentPricingAndWholesaleOrder(t *testing.T) {
+	cfg := &config.Config{
+		AppEnv:            "development",
+		AppBaseURL:        "http://127.0.0.1:3012",
+		APIPublicURL:      "http://127.0.0.1:8080",
+		DBDriver:          "sqlite",
+		DBDSN:             ":memory:",
+		MasterKey:         "test-master-key-1234567890",
+		AdminInitUsername: "admin",
+		AdminInitPassword: "Admin@123456",
+	}
+	db, err := model.InitDB(cfg)
+	if err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	payMgr := payment.NewManager(db, cfg.MasterKey)
+	shopSvc := NewShopService(db, cfg, payMgr, nil)
+	ctx := context.Background()
+
+	fixedProd := model.Product{
+		Slug:          "agent-fixed-prod",
+		Title:         "ChatGPT Plus 直充",
+		PriceCNY:      "133.00",
+		AgentPriceCNY: "110.00",
+		CostCNY:       "95.00",
+		ServiceCode:   "chatgpt",
+		PlanType:      "gpt-plus",
+		StockMode:     "auto_generate",
+		CDKPrefix:     "AGT",
+		Enabled:       true,
+	}
+	discProd := model.Product{
+		Slug:        "agent-disc-prod",
+		Title:       "Claude Pro 直充",
+		PriceCNY:    "200.00",
+		CostCNY:     "145.00",
+		ServiceCode: "claude",
+		PlanType:    "pro",
+		StockMode:   "auto_generate",
+		CDKPrefix:   "CLD",
+		Enabled:     true,
+	}
+	db.Create(&fixedProd)
+	db.Create(&discProd)
+
+	agent := model.AgentAccount{
+		Name:            "老王核心总代",
+		Code:            "AG-TEST-8888",
+		TierName:        "核心总代",
+		DiscountPercent: "85",
+		Enabled:         true,
+	}
+	db.Create(&agent)
+
+	items, err := shopSvc.ListAgentProducts(ctx, &agent, "", "")
+	if err != nil {
+		t.Fatalf("ListAgentProducts failed: %v", err)
+	}
+	var gotFixed, gotDisc *AgentProductDTO
+	for i := range items {
+		if items[i].Slug == "agent-fixed-prod" {
+			gotFixed = &items[i]
+		}
+		if items[i].Slug == "agent-disc-prod" {
+			gotDisc = &items[i]
+		}
+	}
+	if gotFixed == nil || gotFixed.AgentPriceCNY != "110.00" || gotFixed.PricingMode != "fixed" || gotFixed.ProfitCNY != "23.00" {
+		t.Fatalf("fixed agent price mismatch: %+v", gotFixed)
+	}
+	if gotDisc == nil || gotDisc.AgentPriceCNY != "170.00" || gotDisc.PricingMode != "discount" || gotDisc.ProfitCNY != "30.00" {
+		t.Fatalf("discount agent price mismatch: %+v", gotDisc)
+	}
+
+	// Agent wholesale order uses authoritative server-side agent price (2 * 110.00 = 220.00)
+	ordRes, err := shopSvc.CreateOrder(ctx, CreateOrderInput{
+		ProductID:       fixedProd.ID,
+		Quantity:        2,
+		BuyerEmail:      "agent-wang@example.com",
+		QueryPassword:   "wang1234",
+		PaymentProvider: "manual_mock",
+		PaymentChannel:  "mock",
+		Agent:           &agent,
+	}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("agent CreateOrder failed: %v", err)
+	}
+	if ordRes.Order.UnitPrice != "110.00" || ordRes.Order.TotalAmount != "220.00" || ordRes.Order.AgentID == nil || *ordRes.Order.AgentID != agent.ID || ordRes.Order.AgentName != agent.Name {
+		t.Fatalf("unexpected agent order pricing/attribution: %+v", ordRes.Order)
+	}
+}

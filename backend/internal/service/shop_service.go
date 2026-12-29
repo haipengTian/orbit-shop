@@ -176,14 +176,141 @@ func (s *ShopService) attachStock(ctx context.Context, products []model.Product)
 	return out, nil
 }
 
+// AgentProductDTO strictly whitelists wholesale reseller fields.
+// SECURITY: Never expose true upstream cost_cny, upstream_provider, payment_region, or card pool internals to agents.
+type AgentProductDTO struct {
+	ID              uint   `json:"id"`
+	Slug            string `json:"slug"`
+	Title           string `json:"title"`
+	Subtitle        string `json:"subtitle"`
+	Category        string `json:"category"`
+	BadgeText       string `json:"badge_text"`
+	AccentColor     string `json:"accent_color"`
+	PlanBadge       string `json:"plan_badge"`
+	FulfillmentType string `json:"fulfillment_type"`
+	ServiceCode     string `json:"service_code"`
+	PlanType        string `json:"plan_type"`
+	RetailPriceCNY  string `json:"retail_price_cny"`
+	AgentPriceCNY   string `json:"agent_price_cny"`
+	PricingMode     string `json:"pricing_mode"` // fixed | discount
+	ProfitCNY       string `json:"profit_cny"`
+	MarginPercent   string `json:"margin_percent"`
+	StockMode       string `json:"stock_mode"`
+	IsHot           bool   `json:"is_hot"`
+	SortOrder       int    `json:"sort_order"`
+	Stock           int64  `json:"stock"`
+}
+
+// ComputeAgentPrice applies exact per-product agent_price_cny first, falling back to agent's tier discount_percent.
+func ComputeAgentPrice(prod *model.Product, agent *model.AgentAccount) (decimal.Decimal, string) {
+	retail, err := decimal.NewFromString(strings.TrimSpace(prod.PriceCNY))
+	if err != nil || retail.LessThanOrEqual(decimal.Zero) {
+		retail = decimal.NewFromFloat(0.01)
+	}
+	if rawFixed := strings.TrimSpace(prod.AgentPriceCNY); rawFixed != "" {
+		if fixed, fErr := decimal.NewFromString(rawFixed); fErr == nil && fixed.GreaterThan(decimal.Zero) {
+			return fixed.Round(2), "fixed"
+		}
+	}
+	discPct := decimal.NewFromInt(85)
+	if agent != nil && strings.TrimSpace(agent.DiscountPercent) != "" {
+		if d, dErr := decimal.NewFromString(strings.TrimSpace(agent.DiscountPercent)); dErr == nil && d.GreaterThan(decimal.Zero) && d.LessThanOrEqual(decimal.NewFromInt(100)) {
+			discPct = d
+		}
+	}
+	calc := retail.Mul(discPct).Div(decimal.NewFromInt(100)).Round(2)
+	minPrice := decimal.NewFromFloat(0.01)
+	if calc.LessThan(minPrice) {
+		calc = minPrice
+	}
+	return calc, "discount"
+}
+
+func (s *ShopService) ListAgentProducts(ctx context.Context, agent *model.AgentAccount, category, search string) ([]AgentProductDTO, error) {
+	q := s.db.WithContext(ctx).Model(&model.Product{}).Where("enabled = ?", true)
+	if strings.TrimSpace(category) != "" && category != "all" && category != "全部商品" {
+		q = q.Where("category = ?", category)
+	}
+	if strings.TrimSpace(search) != "" {
+		like := "%" + strings.TrimSpace(search) + "%"
+		q = q.Where("title LIKE ? OR subtitle LIKE ? OR plan_type LIKE ?", like, like, like)
+	}
+	var products []model.Product
+	if err := q.Order("sort_order ASC, id ASC").Find(&products).Error; err != nil {
+		return nil, err
+	}
+
+	ids := make([]uint, 0, len(products))
+	for _, p := range products {
+		ids = append(ids, p.ID)
+	}
+	stockMap := map[uint]int64{}
+	if len(ids) > 0 {
+		type row struct {
+			ProductID uint
+			Cnt       int64
+		}
+		var rows []row
+		if err := s.db.WithContext(ctx).Model(&model.CDKCode{}).
+			Select("product_id, COUNT(*) as cnt").
+			Where("product_id IN ? AND status = ?", ids, "available").
+			Group("product_id").
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			stockMap[r.ProductID] = r.Cnt
+		}
+	}
+
+	out := make([]AgentProductDTO, 0, len(products))
+	for _, p := range products {
+		st := stockMap[p.ID]
+		if p.StockMode == "auto_generate" || p.FulfillmentType == "proxy_ip" {
+			st = 999
+		}
+		retail, _ := decimal.NewFromString(strings.TrimSpace(p.PriceCNY))
+		agentPrice, mode := ComputeAgentPrice(&p, agent)
+		profit := retail.Sub(agentPrice)
+		marginPct := decimal.Zero
+		if retail.GreaterThan(decimal.Zero) {
+			marginPct = profit.Div(retail).Mul(decimal.NewFromInt(100)).Round(1)
+		}
+		out = append(out, AgentProductDTO{
+			ID:              p.ID,
+			Slug:            p.Slug,
+			Title:           sanitizePublicCopy(p.Title),
+			Subtitle:        sanitizePublicCopy(p.Subtitle),
+			Category:        p.Category,
+			BadgeText:       p.BadgeText,
+			AccentColor:     p.AccentColor,
+			PlanBadge:       p.PlanBadge,
+			FulfillmentType: p.FulfillmentType,
+			ServiceCode:     p.ServiceCode,
+			PlanType:        p.PlanType,
+			RetailPriceCNY:  retail.StringFixed(2),
+			AgentPriceCNY:   agentPrice.StringFixed(2),
+			PricingMode:     mode,
+			ProfitCNY:       profit.StringFixed(2),
+			MarginPercent:   marginPct.StringFixed(1),
+			StockMode:       p.StockMode,
+			IsHot:           p.IsHot,
+			SortOrder:       p.SortOrder,
+			Stock:           st,
+		})
+	}
+	return out, nil
+}
+
 type CreateOrderInput struct {
-	ProductID       uint   `json:"product_id"`
-	Quantity        int    `json:"quantity"`
-	BuyerEmail      string `json:"buyer_email"`
-	QueryPassword   string `json:"query_password"`
-	PaymentProvider string `json:"payment_provider"`
-	PaymentChannel  string `json:"payment_channel"`
-	CouponCode      string `json:"coupon_code"`
+	ProductID       uint                `json:"product_id"`
+	Quantity        int                 `json:"quantity"`
+	BuyerEmail      string              `json:"buyer_email"`
+	QueryPassword   string              `json:"query_password"`
+	PaymentProvider string              `json:"payment_provider"`
+	PaymentChannel  string              `json:"payment_channel"`
+	CouponCode      string              `json:"coupon_code"`
+	Agent           *model.AgentAccount `json:"-"` // Server-only: populated exclusively by AgentHandler
 }
 
 type CouponPreviewDTO struct {
@@ -299,7 +426,11 @@ type CreateOrderResult struct {
 }
 
 func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clientIP string) (*CreateOrderResult, error) {
-	if in.ProductID == 0 || in.Quantity < 1 || in.Quantity > 20 {
+	maxQty := 20
+	if in.Agent != nil {
+		maxQty = 50
+	}
+	if in.ProductID == 0 || in.Quantity < 1 || in.Quantity > maxQty {
 		return nil, ErrInvalidOrderParams
 	}
 	in.BuyerEmail = strings.TrimSpace(in.BuyerEmail)
@@ -332,14 +463,20 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 		}
 
 		// Server-side authoritative pricing using shopspring/decimal
-		unitPrice, err := decimal.NewFromString(prod.PriceCNY)
-		if err != nil || unitPrice.LessThanOrEqual(decimal.Zero) {
-			return errors.New("商品价格配置无效")
+		var unitPrice decimal.Decimal
+		if in.Agent != nil {
+			unitPrice, _ = ComputeAgentPrice(&prod, in.Agent)
+		} else {
+			var pErr error
+			unitPrice, pErr = decimal.NewFromString(prod.PriceCNY)
+			if pErr != nil || unitPrice.LessThanOrEqual(decimal.Zero) {
+				return errors.New("商品价格配置无效")
+			}
 		}
 		subtotal := unitPrice.Mul(decimal.NewFromInt(int64(in.Quantity)))
 		couponCode := ""
 		discountAmtStr := ""
-		if strings.TrimSpace(in.CouponCode) != "" {
+		if in.Agent == nil && strings.TrimSpace(in.CouponCode) != "" {
 			cc, disc, _, cErr := computeCouponDiscount(tx, in.CouponCode, prod, subtotal, true)
 			if cErr != nil {
 				return cErr
@@ -376,6 +513,14 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 			}
 		}
 
+		var agentID *uint
+		agentName := ""
+		if in.Agent != nil {
+			aid := in.Agent.ID
+			agentID = &aid
+			agentName = in.Agent.Name
+		}
+
 		createdOrder = model.ShopOrder{
 			OrderNo:           orderNo,
 			ProductID:         prod.ID,
@@ -387,6 +532,8 @@ func (s *ShopService) CreateOrder(ctx context.Context, in CreateOrderInput, clie
 			TotalCostCNY:      totalCostStr,
 			CouponCode:        couponCode,
 			DiscountAmount:    discountAmtStr,
+			AgentID:           agentID,
+			AgentName:         agentName,
 			BuyerEmail:        in.BuyerEmail,
 			QueryPasswordHash: pwHash,
 			PaymentProvider:   provider.Name(),

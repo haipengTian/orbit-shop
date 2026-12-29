@@ -70,6 +70,7 @@ export interface Product {
   proxy_days?: number;
   no_auto_card_switch?: boolean;
   price_cny: string;
+  agent_price_cny?: string;
   cost_cny?: string;
   original_price_cny: string;
   card_mode: string;
@@ -127,6 +128,8 @@ export interface ShopOrder {
   total_cost_cny?: string;
   coupon_code?: string;
   discount_amount?: string;
+  agent_id?: number;
+  agent_name?: string;
   buyer_email: string;
   payment_provider: string;
   payment_channel: string;
@@ -207,4 +210,35 @@ export interface RedeemStatusResponse {
   captcha?: CaptchaChallenge | null;
   retry_in_seconds?: number;
   redeem_token?: string;
+}
+
+export interface AgentProfile {
+  id: number;
+  name: string;
+  tier_name: string;
+  discount_percent: string;
+  contact: string;
+}
+
+export interface AgentProduct {
+  id: number;
+  slug: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  badge_text: string;
+  accent_color: string;
+  plan_badge: string;
+  fulfillment_type: string;
+  service_code: string;
+  plan_type: string;
+  retail_price_cny: string;
+  agent_price_cny: string;
+  pricing_mode: "fixed" | "discount";
+  profit_cny: string;
+  margin_percent: string;
+  stock_mode: string;
+  is_hot: boolean;
+  sort_order: number;
+  stock: number;
 }

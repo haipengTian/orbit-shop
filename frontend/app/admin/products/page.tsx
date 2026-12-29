@@ -122,6 +122,7 @@ const emptyProduct: Partial<Product> = {
   proxy_days: 30,
   no_auto_card_switch: false,
   price_cny: "115.00",
+  agent_price_cny: "",
   cost_cny: "",
   original_price_cny: "145.00",
   card_mode: "pool_or_create",
@@ -587,6 +588,16 @@ export default function AdminProductsPage() {
                           >
                             盈利 {profit >= 0 ? "+" : ""}¥{profit.toFixed(2)}
                             {margin !== null ? ` (${margin.toFixed(1)}%)` : ""}
+                            {p.agent_price_cny && Number(p.agent_price_cny) > 0 && (
+                              <span className="ml-2 text-sky-600 dark:text-sky-400 font-normal">
+                                · 代理 ¥{formatMoney(p.agent_price_cny)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {profit === null && p.agent_price_cny && Number(p.agent_price_cny) > 0 && (
+                          <div className="text-[11px] text-sky-600 dark:text-sky-400">
+                            代理专享 ¥{formatMoney(p.agent_price_cny)}
                           </div>
                         )}
                       </div>
@@ -786,6 +797,31 @@ export default function AdminProductsPage() {
                 <Input
                   value={editing.price_cny || ""}
                   onChange={(e) => setEditing({ ...editing, price_cny: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label className="text-xs flex items-center justify-between">
+                  <span>单品精确代理价 (CNY，选填；留空则按各代理默认折扣自动算)</span>
+                  {(() => {
+                    const ap = Number(editing.agent_price_cny || 0);
+                    const cost = Number(editing.cost_cny || 0);
+                    if (!editing.agent_price_cny || ap <= 0 || !editing.cost_cny || cost <= 0) return null;
+                    const diff = ap - cost;
+                    return (
+                      <span
+                        className={`font-mono text-[11px] font-medium ${
+                          diff >= 0 ? "text-sky-600 dark:text-sky-400" : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        出给代理毛利 {diff >= 0 ? "+" : ""}¥{diff.toFixed(2)}
+                      </span>
+                    );
+                  })()}
+                </Label>
+                <Input
+                  value={editing.agent_price_cny || ""}
+                  onChange={(e) => setEditing({ ...editing, agent_price_cny: e.target.value })}
+                  placeholder="留空自动按代理等级折扣计算，如 115.00"
                 />
               </div>
               <div className="space-y-1.5">

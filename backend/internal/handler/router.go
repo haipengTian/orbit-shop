@@ -32,6 +32,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 	})
 
 	shopH := NewShopHandler(shopSvc, payMgr, notifyMgr)
+	agentH := NewAgentHandler(db, cfg, shopSvc, payMgr)
 	redeemH := NewRedeemHandler(db, cfg, redeemSvc, orbit, zovo)
 	adminH := NewAdminHandler(db, cfg, orbit, zovo, shopSvc, redeemSvc, notifyMgr)
 	zovoH := NewZovoHandler(db, cfg, zovo, redeemSvc)
@@ -79,6 +80,20 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			redeem.GET("/orders/:orderNo/captcha-params", redeemH.GetCaptchaParams)
 			redeem.POST("/orders/:orderNo/captcha-complete", redeemH.CompleteCaptcha)
 			redeem.POST("/lookup", redeemLimiter.Middleware("redeem_lookup"), redeemH.Lookup)
+		}
+
+		// Reseller / Sales Agent Portal
+		api.POST("/agent/auth/login", loginLimiter.Middleware("agent_login"), agentH.Login)
+		agent := api.Group("/agent")
+		agent.Use(NoStoreMiddleware(), AgentAuthMiddleware(db))
+		{
+			agent.POST("/auth/logout", agentH.Logout)
+			agent.GET("/auth/me", agentH.Me)
+			agent.GET("/products", agentH.ListProducts)
+			agent.GET("/products/export", agentH.ExportProductsCSV)
+			agent.GET("/payment-channels", agentH.ListPaymentChannels)
+			agent.POST("/orders", orderLimiter.Middleware("agent_order"), agentH.CreateOrder)
+			agent.GET("/orders", agentH.ListOrders)
 		}
 
 		// Admin Auth
@@ -178,6 +193,11 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			admin.POST("/coupons", adminH.UpsertCoupon)
 			admin.PUT("/coupons/:id", adminH.UpsertCoupon)
 			admin.DELETE("/coupons/:id", adminH.DeleteCoupon)
+
+			admin.GET("/agents", adminH.ListAgents)
+			admin.POST("/agents", adminH.UpsertAgent)
+			admin.PUT("/agents/:id", adminH.UpsertAgent)
+			admin.DELETE("/agents/:id", adminH.DeleteAgent)
 
 			admin.GET("/site-settings", adminH.GetSiteSettings)
 			admin.PUT("/site-settings", adminH.UpdateSiteSettings)

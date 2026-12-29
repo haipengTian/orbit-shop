@@ -72,6 +72,8 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		&AuditLog{},
 		&SiteSetting{},
 		&Coupon{},
+		&AgentAccount{},
+		&AgentSession{},
 	); err != nil {
 		return nil, fmt.Errorf("auto migrate: %w", err)
 	}
