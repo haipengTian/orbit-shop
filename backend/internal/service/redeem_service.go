@@ -255,6 +255,18 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		return s.submitZovoRedemptionWithFailover(ctx, &product, fallbackProduct, &order, in.SessionJSON)
 	}
 
+	// If product uses Orbitcard directly with payment_region = "" or "AUTO", pick Orbitcard's live lowest supported region
+	if isGPTServiceCode(product.ServiceCode) && (strings.TrimSpace(product.PaymentRegion) == "" || strings.EqualFold(strings.TrimSpace(product.PaymentRegion), "AUTO")) {
+		if lowCC, lowUSD := s.resolveLiveLowestRegionForOrbitGPT(ctx, product.PlanType); lowCC != "" {
+			product.PaymentRegion = lowCC
+			order.PaymentRegion = lowCC
+			if lowUSD > 0 {
+				product.RequiredCardBalance = fmt.Sprintf("%.2f", lowUSD+0.5)
+			}
+			_ = s.db.WithContext(ctx).Model(&order).Update("payment_region", lowCC).Error
+		}
+	}
+
 	// Step 3: Allocate card_id (sticky renewal / pool / auto-recharge / createCard)
 	cardID, openOrderNo, rechargedAmt, cardErr := s.allocateCard(ctx, &product, order.ClientOrderNo, order.TargetEmail)
 	if cardErr != nil {

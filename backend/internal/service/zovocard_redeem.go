@@ -159,6 +159,21 @@ func (s *RedeemService) submitZovoRedemptionWithFailover(ctx context.Context, pr
 	}
 
 	payCountry, payCurrency := defaultZovoRegionCurrency(zovoProd, product.PaymentRegion, product.PaymentCurrency)
+	if zovoProd == "gpt" && (strings.TrimSpace(product.PaymentRegion) == "" || strings.EqualFold(strings.TrimSpace(product.PaymentRegion), "AUTO")) {
+		if lowCC, lowCur, lowUSD := s.resolveLiveLowestRegionForZovoGPT(ctx, product.PlanType); lowCC != "" {
+			payCountry = lowCC
+			if lowCur != "" {
+				payCurrency = lowCur
+			}
+			if lowUSD > 0 {
+				cloned := *product
+				cloned.PaymentRegion = payCountry
+				cloned.PaymentCurrency = payCurrency
+				cloned.RequiredCardBalance = fmt.Sprintf("%.2f", lowUSD+0.5)
+				product = &cloned
+			}
+		}
+	}
 	cred := zovocard.DirectCredential{
 		Mode:    "session",
 		Session: credStr,

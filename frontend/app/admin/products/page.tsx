@@ -231,18 +231,49 @@ export default function AdminProductsPage() {
     const maxUses = Math.max(1, Number(p.card_max_usage || 3));
     const rechargeRate = Math.max(0, Number(orbitRechargeFeePct) || 0) / 100;
 
-    // 1. Determine base plan USD price
+    // 1. Determine base plan USD price — ALWAYS prefer live global lowest-region pricing first!
     let planUSD = 0;
+    let usedRegionLabel = "";
     let openFeeUSD = Math.max(0, Number(orbitOpenFeeUSD) || 0);
 
-    // Try Orbitcard card product's own gpt_plan_prices first
     const matchedCard =
       cardProdsData.find((c) => p.orbit_product_code && c.product_code === p.orbit_product_code) ||
       cardProdsData[0];
     if (matchedCard?.open_card_fee && Number(matchedCard.open_card_fee) > 0) {
       openFeeUSD = Number(matchedCard.open_card_fee);
     }
-    if (matchedCard?.gpt_plan_prices?.length) {
+
+    // Check live global GPT pricing table first (fixes GPT 5x / Plus using US $100 or stale region instead of lowest region!)
+    if (pricesData.length > 0) {
+      const wantPinned = region !== "" && region !== "AUTO" && p.upstream_provider !== "auto";
+      const candidates = pricesData
+        .filter((r) => r.plan === planKey && (r.card_price?.usd_amount ?? r.usd_amount ?? 0) > 0)
+        .sort(
+          (a, b) =>
+            (a.card_price?.usd_amount ?? a.usd_amount ?? 9999) -
+            (b.card_price?.usd_amount ?? b.usd_amount ?? 9999)
+        );
+      if (candidates.length > 0) {
+        const cheapest = candidates[0];
+        const pinnedRow = wantPinned
+          ? candidates.find((r) => r.country_code.toUpperCase() === region)
+          : undefined;
+        // Use global lowest unless admin explicitly pinned a specific region on a single-upstream SKU
+        const picked = pinnedRow && !wantPinned ? cheapest : pinnedRow || cheapest;
+        // Actually: even if pinned to PH, warn/pick lowest if cheapest is significantly lower?
+        // Wait: respect explicit non-AUTO pin for single-upstream, OR always show true lowest region when AUTO/auto:
+        const chosen = wantPinned && pinnedRow ? pinnedRow : cheapest;
+        planUSD = chosen.card_price?.usd_amount ?? chosen.usd_amount ?? 0;
+        usedRegionLabel =
+          wantPinned && pinnedRow && cheapest.country_code !== pinnedRow.country_code
+            ? `${pinnedRow.country_code}（当前最低区为 ${cheapest.country_code} $${(cheapest.card_price?.usd_amount ?? cheapest.usd_amount ?? 0).toFixed(2)}，建议改为 AUTO）`
+            : `最低区 ${chosen.country_code}`;
+        void picked;
+      }
+    }
+
+    // Fallback to Orbitcard card product's gpt_plan_prices if regional feed didn't contain this plan
+    if (planUSD <= 0 && matchedCard?.gpt_plan_prices?.length) {
       const gp = matchedCard.gpt_plan_prices.find((g) => {
         const gid = normalizeOrbitToPricingKey(g.id);
         const gname = (g.name || "").toLowerCase();
@@ -256,34 +287,14 @@ export default function AdminProductsPage() {
       });
       if (gp && Number(gp.price) > 0) {
         planUSD = Number(gp.price);
-      }
-    }
-
-    // Fallback to live regional GPT price (e.g. PH / CL / EG / US)
-    if (planUSD <= 0 && pricesData.length > 0) {
-      const exactRegion = pricesData.find(
-        (r) => r.plan === planKey && r.country_code.toUpperCase() === region
-      );
-      if (exactRegion) {
-        planUSD = exactRegion.card_price?.usd_amount ?? exactRegion.usd_amount ?? 0;
-      }
-      if (planUSD <= 0) {
-        const cheapest = pricesData
-          .filter((r) => r.plan === planKey && (r.card_price?.usd_amount ?? r.usd_amount ?? 0) > 0)
-          .sort(
-            (a, b) =>
-              (a.card_price?.usd_amount ?? a.usd_amount ?? 9999) -
-              (b.card_price?.usd_amount ?? b.usd_amount ?? 9999)
-          )[0];
-        if (cheapest) {
-          planUSD = cheapest.card_price?.usd_amount ?? cheapest.usd_amount ?? 0;
-        }
+        usedRegionLabel = "卡段参考价";
       }
     }
 
     // Final fallback to required_card_balance if configured
     if (planUSD <= 0 && Number(p.required_card_balance || 0) > 0) {
       planUSD = Number(p.required_card_balance);
+      usedRegionLabel = "配置余额";
     }
     if (planUSD <= 0) return null;
 
@@ -301,7 +312,7 @@ export default function AdminProductsPage() {
 
     return {
       costCNY: totalCNY.toFixed(2),
-      breakdown: `套餐 $${planUSD.toFixed(2)} + 开卡摊销 $${amortizedOpen.toFixed(2)} (${openFeeUSD.toFixed(2)}÷${maxUses})${rechargeFee > 0 ? ` + 充费 $${rechargeFee.toFixed(2)}` : ""} + 服务费 $${serviceFeeUSD.toFixed(2)} = $${totalUSD.toFixed(2)} × ${rateCNY.toFixed(3)} = ¥${totalCNY.toFixed(2)}`,
+      breakdown: `${usedRegionLabel ? `[${usedRegionLabel}] ` : ""}套餐 $${planUSD.toFixed(2)} + 开卡摊销 $${amortizedOpen.toFixed(2)} (${openFeeUSD.toFixed(2)}÷${maxUses})${rechargeFee > 0 ? ` + 充费 $${rechargeFee.toFixed(2)}` : ""} + 服务费 $${serviceFeeUSD.toFixed(2)} = $${totalUSD.toFixed(2)} × ${rateCNY.toFixed(3)} = ¥${totalCNY.toFixed(2)}`,
     };
   }
 
@@ -998,17 +1009,26 @@ export default function AdminProductsPage() {
                     )}
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs">支付地区 / 币种</Label>
+                    <Label className="text-xs flex items-center justify-between">
+                      <span>支付地区 / 币种</span>
+                      <button
+                        type="button"
+                        onClick={() => setEditing({ ...editing, payment_region: "AUTO", payment_currency: "" })}
+                        className="text-[11px] text-emerald-600 dark:text-emerald-400 underline cursor-pointer"
+                      >
+                        设为 AUTO（实时最低区）
+                      </button>
+                    </Label>
                     <div className="grid grid-cols-2 gap-2">
                       <Input
                         value={editing.payment_region || ""}
                         onChange={(e) => setEditing({ ...editing, payment_region: e.target.value })}
-                        placeholder="PH / US / JP"
+                        placeholder="AUTO / PH / EG / CL"
                       />
                       <Input
                         value={editing.payment_currency || ""}
                         onChange={(e) => setEditing({ ...editing, payment_currency: e.target.value })}
-                        placeholder="PHP / USD / JPY"
+                        placeholder="AUTO 留空自动匹配"
                       />
                     </div>
                   </div>

@@ -203,13 +203,19 @@ func (s *RedeemService) evaluateOrbitCandidate(ctx context.Context, product *mod
 	cand.PlanKey = planKey
 
 	var (
-		bal      *orbitcard.AccountBalance
-		balErr   error
-		prods    *orbitcard.ProductCodeList
-		plans    *orbitcard.SubscriptionPlansData
-		wg       sync.WaitGroup
+		bal        *orbitcard.AccountBalance
+		balErr     error
+		prods      *orbitcard.ProductCodeList
+		plans      *orbitcard.SubscriptionPlansData
+		regData    *orbitcard.PaymentRegionsData
+		pricingRaw json.RawMessage
+		wg         sync.WaitGroup
 	)
-	wg.Add(3)
+	pricingPlanKey := toZovoGPTPlan(product.PlanType)
+	if pricingPlanKey == "plus_auto" || pricingPlanKey == "plus_half" {
+		pricingPlanKey = "plus"
+	}
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		bal, balErr = s.orbit.GetAccountBalance(ctx)
@@ -221,6 +227,13 @@ func (s *RedeemService) evaluateOrbitCandidate(ctx context.Context, product *mod
 	go func() {
 		defer wg.Done()
 		plans, _ = s.orbit.GetSubscriptionPlans(ctx, "chatgpt")
+	}()
+	go func() {
+		defer wg.Done()
+		regData, _ = s.orbit.GetSubscriptionPaymentRegions(ctx, planKey)
+		if s.zovo != nil && s.zovo.IsConfigured() {
+			pricingRaw, _ = s.zovo.GetGPTPricing(ctx, pricingPlanKey, "", "lowest")
+		}
 	}()
 	wg.Wait()
 
@@ -278,6 +291,7 @@ func (s *RedeemService) evaluateOrbitCandidate(ctx context.Context, product *mod
 	openFee := 2.0
 	minInit := 10.0
 	minRetained := 0.0
+	orbitBinPriceUSD := 0.0
 	if chosenCardProd != nil {
 		cand.CardProdCode = chosenCardProd.ProductCode
 		if v := parseFloatDefault(chosenCardProd.OpenCardFee, -1); v >= 0 {
@@ -285,11 +299,11 @@ func (s *RedeemService) evaluateOrbitCandidate(ctx context.Context, product *mod
 		}
 		minInit = parseFloatDefault(chosenCardProd.MinInitialAmount, 10.0)
 		minRetained = parseFloatDefault(chosenCardProd.MinRetainedBalance, 0.0)
-		// Look up Orbitcard's own gpt_plan_prices for this BIN
+		// Look up Orbitcard's own gpt_plan_prices for this BIN (often US list price or default region)
 		for _, gp := range chosenCardProd.GPTPlanPrices {
 			if matchOrbitGPTPrice(gp, planKey) {
 				if p := parseFloatDefault(gp.Price, 0); p > 0 {
-					cand.PlanPriceUSD = round2(p)
+					orbitBinPriceUSD = round2(p)
 					break
 				}
 			}
@@ -297,8 +311,39 @@ func (s *RedeemService) evaluateOrbitCandidate(ctx context.Context, product *mod
 	}
 	cand.OpenFeeUSD = round2(openFee)
 
+	// Dynamically resolve the lowest-priced payment region actually supported by Orbitcard for this plan!
+	orbitSupported := map[string]string{}
+	if regData != nil {
+		for _, pr := range regData.PaymentRegions {
+			cc := strings.ToUpper(strings.TrimSpace(pr.Code))
+			if cc != "" {
+				orbitSupported[cc] = ""
+			}
+		}
+	}
+	pinnedRegion := strings.ToUpper(strings.TrimSpace(product.PaymentRegion))
+	autoRegion := pinnedRegion == "" || pinnedRegion == "AUTO" || strings.EqualFold(product.UpstreamProvider, "auto")
+	if len(pricingRaw) > 0 {
+		if autoRegion {
+			if lowUSD, lowCC, lowCur := pickLowestPricingForRegions(pricingRaw, pricingPlanKey, orbitSupported); lowUSD > 0 {
+				cand.PlanPriceUSD = round2(lowUSD)
+				cand.Region = lowCC
+				cand.Currency = lowCur
+			}
+		} else {
+			if pinUSD, pinCC, pinCur := pickLowestPricingForRegions(pricingRaw, pricingPlanKey, map[string]string{pinnedRegion: ""}); pinUSD > 0 {
+				cand.PlanPriceUSD = round2(pinUSD)
+				cand.Region = pinCC
+				cand.Currency = pinCur
+			}
+		}
+	}
+	if orbitBinPriceUSD > 0 && (cand.PlanPriceUSD <= 0 || orbitBinPriceUSD < cand.PlanPriceUSD) {
+		cand.PlanPriceUSD = orbitBinPriceUSD
+	}
+
 	requiredBal := cand.PlanPriceUSD
-	if cfgReq := parseFloatDefault(product.RequiredCardBalance, 0); cfgReq > 0 && (requiredBal <= 0 || cfgReq > requiredBal) {
+	if cfgReq := parseFloatDefault(product.RequiredCardBalance, 0); cfgReq > 0 && requiredBal <= 0 {
 		requiredBal = cfgReq
 	}
 	if requiredBal <= 0 {
@@ -483,49 +528,13 @@ func (s *RedeemService) evaluateZovoCandidate(ctx context.Context, product *mode
 
 	// Pick lowest-priced supported GPT direct region from live ZovoCard pricing
 	if len(pricingRaw) > 0 {
-		var pr struct {
-			Prices []struct {
-				CountryCode string  `json:"country_code"`
-				Currency    string  `json:"currency"`
-				Plan        string  `json:"plan"`
-				USDAmount   float64 `json:"usd_amount"`
-				CardPrice   *struct {
-					USDAmount float64 `json:"usd_amount"`
-				} `json:"card_price"`
-			} `json:"prices"`
-		}
-		if json.Unmarshal(pricingRaw, &pr) == nil {
-			bestUSD := 0.0
-			bestCountry := ""
-			bestCurrency := ""
-			for _, row := range pr.Prices {
-				if row.Plan != pricingPlanKey {
-					continue
-				}
-				cc := strings.ToUpper(row.CountryCode)
-				if len(supportedRegions) > 0 {
-					if _, ok := supportedRegions[cc]; !ok {
-						continue
-					}
-				}
-				usd := row.USDAmount
-				if row.CardPrice != nil && row.CardPrice.USDAmount > 0 {
-					usd = row.CardPrice.USDAmount
-				}
-				if usd > 0 && (bestUSD == 0 || usd < bestUSD) {
-					bestUSD = usd
-					bestCountry = cc
-					bestCurrency = strings.ToUpper(row.Currency)
-				}
+		if bestUSD, bestCountry, bestCurrency := pickLowestPricingForRegions(pricingRaw, pricingPlanKey, supportedRegions); bestUSD > 0 {
+			if planKey == "plus_half" {
+				bestUSD = bestUSD * 0.5
 			}
-			if bestUSD > 0 {
-				if planKey == "plus_half" {
-					bestUSD = bestUSD * 0.5
-				}
-				cand.PlanPriceUSD = round2(bestUSD)
-				cand.Region = bestCountry
-				cand.Currency = bestCurrency
-			}
+			cand.PlanPriceUSD = round2(bestUSD)
+			cand.Region = bestCountry
+			cand.Currency = bestCurrency
 		}
 	}
 	if cand.Region == "" {
@@ -706,6 +715,113 @@ func defaultGPTRequiredUSD(planKey string) float64 {
 	default:
 		return 20.0
 	}
+}
+
+func pickLowestPricingForRegions(pricingRaw json.RawMessage, pricingPlanKey string, allowedRegions map[string]string) (float64, string, string) {
+	if len(pricingRaw) == 0 {
+		return 0, "", ""
+	}
+	var pr struct {
+		Prices []struct {
+			CountryCode string  `json:"country_code"`
+			Currency    string  `json:"currency"`
+			Plan        string  `json:"plan"`
+			USDAmount   float64 `json:"usd_amount"`
+			CardPrice   *struct {
+				USDAmount float64 `json:"usd_amount"`
+			} `json:"card_price"`
+		} `json:"prices"`
+	}
+	if json.Unmarshal(pricingRaw, &pr) != nil {
+		return 0, "", ""
+	}
+	bestUSD := 0.0
+	bestCountry := ""
+	bestCurrency := ""
+	for _, row := range pr.Prices {
+		if row.Plan != pricingPlanKey {
+			continue
+		}
+		cc := strings.ToUpper(strings.TrimSpace(row.CountryCode))
+		if len(allowedRegions) > 0 {
+			if _, ok := allowedRegions[cc]; !ok {
+				continue
+			}
+		}
+		usd := row.USDAmount
+		if row.CardPrice != nil && row.CardPrice.USDAmount > 0 {
+			usd = row.CardPrice.USDAmount
+		}
+		if usd > 0 && (bestUSD == 0 || usd < bestUSD) {
+			bestUSD = usd
+			bestCountry = cc
+			bestCurrency = strings.ToUpper(strings.TrimSpace(row.Currency))
+		}
+	}
+	return bestUSD, bestCountry, bestCurrency
+}
+
+// resolveLiveLowestRegionForZovoGPT picks the cheapest supported ZovoCard GPT direct region in real time.
+func (s *RedeemService) resolveLiveLowestRegionForZovoGPT(ctx context.Context, planType string) (string, string, float64) {
+	if s.zovo == nil || !s.zovo.IsConfigured() {
+		return "", "", 0
+	}
+	planKey := toZovoGPTPlan(planType)
+	pricingPlanKey := planKey
+	if pricingPlanKey == "plus_auto" || pricingPlanKey == "plus_half" {
+		pricingPlanKey = "plus"
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	directRaw, _ := s.zovo.GetDirectPlans(lookupCtx, "gpt")
+	pricingRaw, _ := s.zovo.GetGPTPricing(lookupCtx, pricingPlanKey, "", "lowest")
+	supported := map[string]string{}
+	if len(directRaw) > 0 {
+		var dp struct {
+			PaymentRegions []struct {
+				Country  string `json:"country"`
+				Code     string `json:"code"`
+				Currency string `json:"currency"`
+			} `json:"payment_regions"`
+		}
+		if json.Unmarshal(directRaw, &dp) == nil {
+			for _, pr := range dp.PaymentRegions {
+				c := strings.ToUpper(firstNonEmpty(pr.Country, pr.Code))
+				if c != "" {
+					supported[c] = strings.ToUpper(pr.Currency)
+				}
+			}
+		}
+	}
+	usd, cc, cur := pickLowestPricingForRegions(pricingRaw, pricingPlanKey, supported)
+	return cc, cur, usd
+}
+
+// resolveLiveLowestRegionForOrbitGPT picks the cheapest supported Orbitcard GPT payment region in real time.
+func (s *RedeemService) resolveLiveLowestRegionForOrbitGPT(ctx context.Context, planType string) (string, float64) {
+	if s.orbit == nil || !s.orbit.IsConfigured() || s.zovo == nil || !s.zovo.IsConfigured() {
+		return "", 0
+	}
+	orbitPlan := toOrbitGPTPlan(planType)
+	pricingPlanKey := toZovoGPTPlan(planType)
+	if pricingPlanKey == "plus_auto" || pricingPlanKey == "plus_half" {
+		pricingPlanKey = "plus"
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	regData, _ := s.orbit.GetSubscriptionPaymentRegions(lookupCtx, orbitPlan)
+	pricingRaw, _ := s.zovo.GetGPTPricing(lookupCtx, pricingPlanKey, "", "lowest")
+	supported := map[string]string{}
+	if regData != nil {
+		for _, pr := range regData.PaymentRegions {
+			c := strings.ToUpper(strings.TrimSpace(pr.Code))
+			if c != "" {
+				supported[c] = ""
+			}
+		}
+	}
+	usd, cc, _ := pickLowestPricingForRegions(pricingRaw, pricingPlanKey, supported)
+	return cc, usd
 }
 
 func maxInt(a, b int) int {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, Suspense } from "react";
+import { useEffect, useState, useCallback, useMemo, Suspense } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
@@ -9,11 +9,13 @@ import remarkGfm from "remark-gfm";
 import {
   ArrowLeft,
   ArrowUpRight,
+  Check,
   CheckCircle2,
   Clock,
   Copy,
   CreditCard,
   ExternalLink,
+  Flame,
   Lock,
   Mail,
   Minus,
@@ -81,6 +83,33 @@ function formatPaymentOption(provider: string, channel: string, displayName: str
   return displayName;
 }
 
+function resolveBrandKey(p: Product): string {
+  if (p.fulfillment_type === "proxy_ip" || (p.service_code || "").toLowerCase() === "proxy") {
+    return "proxy";
+  }
+  const svc = (p.service_code || "chatgpt").toLowerCase().trim();
+  if (svc === "gpt" || svc === "chatgpt" || svc === "") return "chatgpt";
+  return svc;
+}
+
+function getTierShortLabel(p: Product): string {
+  if (p.fulfillment_type === "proxy_ip") {
+    return p.title.replace(/静态家宽\s*IP/i, "").trim() || p.plan_badge || p.plan_type;
+  }
+  const raw = (p.plan_badge || p.plan_type || p.title).trim();
+  return (
+    raw
+      .replace(/^Google\s+AI\s+/i, "")
+      .replace(/^ChatGPT\s+/i, "")
+      .replace(/^GPT\s+/i, "")
+      .replace(/^Claude\s+/i, "")
+      .replace(/^Grok\s+/i, "")
+      .replace(/^Hermes\s+/i, "")
+      .replace(/^opencode\s+/i, "")
+      .trim() || raw
+  );
+}
+
 function ProductDetailInner() {
   const params = useParams<{ slug: string }>();
   const searchParams = useSearchParams();
@@ -88,6 +117,7 @@ function ProductDetailInner() {
   const slug = params?.slug || "";
 
   const [product, setProduct] = useState<Product | null>(null);
+  const [allCatalog, setAllCatalog] = useState<Product[]>([]);
   const [otherProducts, setOtherProducts] = useState<Product[]>([]);
   const [channels, setChannels] = useState<PaymentChannelGroup[]>([]);
   const [loading, setLoading] = useState(true);
@@ -141,8 +171,10 @@ function ProductDetailInner() {
         apiRequest<{ list: PaymentChannelGroup[] }>("/api/v1/shop/payment-channels"),
         apiRequest<{ list: Product[] }>("/api/v1/shop/products").catch(() => ({ list: [] as Product[] })),
       ]);
+      const catalogList = allProds.list || [];
       setProduct(prod);
-      setOtherProducts((allProds.list || []).filter((item) => item.slug !== prod.slug).slice(0, 3));
+      setAllCatalog(catalogList);
+      setOtherProducts(catalogList.filter((item) => item.slug !== prod.slug).slice(0, 3));
       const chList = payRes.list || [];
       setChannels(chList);
       if (chList.length > 0) {
@@ -214,7 +246,32 @@ function ProductDetailInner() {
     }
   }
 
-  // Re-validate coupon cleanly when quantity changes
+  // Sibling tiers / specs of the same brand for in-place switching right on the checkout page!
+  const sameBrandSpecs = useMemo(() => {
+    if (!product || allCatalog.length === 0) return [];
+    const bk = resolveBrandKey(product);
+    return allCatalog
+      .filter((item) => resolveBrandKey(item) === bk)
+      .sort(
+        (a, b) =>
+          (a.sort_order ?? 100) - (b.sort_order ?? 100) ||
+          Number(a.price_cny) - Number(b.price_cny)
+      );
+  }, [product, allCatalog]);
+
+  function handleSwitchSpec(next: Product) {
+    if (!product || next.id === product.id) return;
+    setProduct(next);
+    setOtherProducts(allCatalog.filter((item) => item.slug !== next.slug).slice(0, 3));
+    setFormErrors({});
+    setCouponError("");
+    if (typeof window !== "undefined") {
+      const nextUrl = `/products/${encodeURIComponent(next.slug)}${checkoutMode ? "?buy=1" : ""}`;
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }
+
+  // Re-validate coupon cleanly when quantity or selected spec changes
   useEffect(() => {
     if (!appliedCoupon || !product) return;
     let cancelled = false;
@@ -240,7 +297,7 @@ function ProductDetailInner() {
           });
         } else {
           setAppliedCoupon(null);
-          setCouponError(res.message || "当前数量不再满足优惠码条件");
+          setCouponError(res.message || "当前规格/数量不再满足优惠码条件");
         }
       })
       .catch(() => {});
@@ -248,7 +305,7 @@ function ProductDetailInner() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quantity]);
+  }, [quantity, product?.id]);
 
   // Live 15-minute payment countdown timer
   useEffect(() => {
@@ -458,16 +515,26 @@ function ProductDetailInner() {
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-10 items-start">
                   {/* Left Column: 3D Tilt Card Art + Precision Tiles */}
                   <div className="md:col-span-5 max-w-[420px] w-full mx-auto md:max-w-none space-y-4">
-                    <ProductCardArt
-                      serviceCode={product.service_code}
-                      planBadge={product.plan_badge}
-                      planType={product.plan_type}
-                      paymentRegion={product.payment_region}
-                      accentColor={product.accent_color}
-                      badgeText={product.badge_text}
-                      size="lg"
-                      className="shadow-[0_24px_60px_-20px_rgba(0,0,0,0.85)]"
-                    />
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.div
+                        key={product.id}
+                        initial={{ opacity: 0.4, y: 8, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0.4, y: -6, scale: 0.98 }}
+                        transition={{ duration: 0.24, ease: APPLE_EASE }}
+                      >
+                        <ProductCardArt
+                          serviceCode={product.service_code}
+                          planBadge={product.plan_badge}
+                          planType={product.plan_type}
+                          paymentRegion={product.payment_region}
+                          accentColor={product.accent_color}
+                          badgeText={product.badge_text}
+                          size="lg"
+                          className="shadow-[0_24px_60px_-20px_rgba(0,0,0,0.45)]"
+                        />
+                      </motion.div>
+                    </AnimatePresence>
 
                     <div className="grid grid-cols-3 gap-2.5 text-center">
                       <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-2.5 py-3 space-y-1">
@@ -506,6 +573,58 @@ function ProductDetailInner() {
                         {product.subtitle || "正规独立虚拟卡直充本人账号，支付成功后即时发放高熵 CDK 卡密。"}
                       </p>
                     </div>
+
+                    {/* In-Place Brand Spec / Tier Switcher (Apple Store Configurator) */}
+                    {sameBrandSpecs.length > 1 && !createdOrder && deliveredCDKs.length === 0 && deliveredProxies.length === 0 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-zinc-300">切换套餐规格</span>
+                          <span className="text-[11px] text-zinc-500 font-mono">
+                            共 {sameBrandSpecs.length} 档可选
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {sameBrandSpecs.map((specItem) => {
+                            const active = specItem.id === product.id;
+                            const specOos =
+                              (specItem.stock ?? 0) <= 0 &&
+                              specItem.stock_mode !== "auto_generate" &&
+                              specItem.fulfillment_type !== "proxy_ip";
+                            return (
+                              <motion.button
+                                key={specItem.id}
+                                type="button"
+                                whileTap={{ scale: 0.97 }}
+                                onClick={() => handleSwitchSpec(specItem)}
+                                className={cn(
+                                  "shop-tier-chip relative inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs transition-all cursor-pointer",
+                                  active
+                                    ? "shop-tier-chip-active border-emerald-500/60 bg-emerald-500/12 text-white font-semibold shadow-2xs"
+                                    : "border-white/[0.1] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white",
+                                  specOos && !active && "opacity-55"
+                                )}
+                              >
+                                {active && <Check className="size-3.5 text-emerald-500 shrink-0" />}
+                                <span className="whitespace-nowrap">{getTierShortLabel(specItem)}</span>
+                                {specItem.is_hot && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/15 px-1 py-0.5 text-[9px] font-semibold text-rose-500">
+                                    <Flame className="size-2.5" />热
+                                  </span>
+                                )}
+                                <span
+                                  className={cn(
+                                    "font-mono text-[11px] tabular-nums",
+                                    active ? "text-emerald-400" : "text-zinc-500"
+                                  )}
+                                >
+                                  ¥{Math.round(Number(specItem.price_cny))}
+                                </span>
+                              </motion.button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Clean Retail Price & Availability Strip */}
                     <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
