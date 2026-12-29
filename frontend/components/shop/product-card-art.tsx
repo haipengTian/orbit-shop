@@ -28,7 +28,7 @@ export function GrokMark({ className }: { className?: string }) {
 }
 
 /** 4-point Gemini star mark */
-function GeminiMark({ className }: { className?: string }) {
+export function GeminiMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
       <path d="M12 2C12.8 7.6 16.4 11.2 22 12C16.4 12.8 12.8 16.4 12 22C11.2 16.4 7.6 12.8 2 12C7.6 11.2 11.2 7.6 12 2Z" />
@@ -37,7 +37,7 @@ function GeminiMark({ className }: { className?: string }) {
 }
 
 /** Anthropic / Claude radial burst mark */
-function ClaudeMark({ className }: { className?: string }) {
+export function ClaudeMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true" className={className}>
       <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" />
@@ -46,7 +46,7 @@ function ClaudeMark({ className }: { className?: string }) {
 }
 
 /** Terminal brackets mark for opencode / Devin */
-function CodeMark({ className }: { className?: string }) {
+export function CodeMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
       <path d="M8 7L3 12l5 5M16 7l5 5-5 5M13.5 5l-3 14" />
@@ -55,7 +55,7 @@ function CodeMark({ className }: { className?: string }) {
 }
 
 /** Network globe mark for Static Residential Proxy IP */
-function ProxyMark({ className }: { className?: string }) {
+export function ProxyMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true" className={className}>
       <circle cx="12" cy="12" r="9" />
@@ -66,7 +66,7 @@ function ProxyMark({ className }: { className?: string }) {
 }
 
 /** Diamond crest mark for Hermes / X */
-function CrestMark({ className }: { className?: string }) {
+export function CrestMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" className={className}>
       <path d="M12 3L20 12L12 21L4 12Z" />
@@ -285,7 +285,7 @@ export function ProductCardArt({
         }
         className={cn(
           "relative w-full overflow-hidden rounded-[14px] border select-none flex flex-col justify-between transition-transform duration-200 ease-out will-change-transform",
-          size === "lg" ? "aspect-[1.62/1] p-6" : "aspect-[1.65/1] p-4",
+          size === "lg" ? "aspect-[1.62/1] p-6" : "aspect-[1.85/1] p-4",
           finish.surface,
           finish.border,
           className
@@ -326,13 +326,13 @@ export function ProductCardArt({
           }}
         />
 
-        {/* Top Row: Authentic Brand Logo + Telemetry Region Pill */}
-        <div className="relative z-10 flex items-center justify-between gap-2">
-          <div className={cn("flex items-center gap-2", finish.logoColor)}>
-            <brandInfo.Mark className={size === "lg" ? "size-7" : "size-5"} />
+        {/* Top Row: Authentic Brand Logo + Compact Single-Line Badge */}
+        <div className="relative z-10 flex items-center justify-between gap-2 min-w-0">
+          <div className={cn("flex items-center gap-2 min-w-0", finish.logoColor)}>
+            <brandInfo.Mark className={cn("shrink-0", size === "lg" ? "size-7" : "size-4.5")} />
             <span
               className={cn(
-                "font-mono uppercase tracking-[0.18em] font-medium opacity-90",
+                "font-mono uppercase tracking-[0.14em] font-medium opacity-90 whitespace-nowrap truncate",
                 size === "lg" ? "text-[11px]" : "text-[10px]"
               )}
             >
@@ -342,36 +342,37 @@ export function ProductCardArt({
 
           <span
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono uppercase tracking-[0.12em]",
+              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono uppercase tracking-[0.1em] whitespace-nowrap shrink-0",
               size === "lg" ? "text-[10px]" : "text-[9px]",
               finish.pillBg
             )}
           >
-            <span className={cn("size-1.5 rounded-full", finish.dotColor)} />
-            {isProxy ? "ISP · IP" : "DIRECT · CDK"}
+            <span className={cn("size-1.5 rounded-full shrink-0", finish.dotColor)} />
+            {isProxy ? "IP" : "CDK"}
           </span>
         </div>
 
-        {/* Middle Row: Precision Embossed Card Code */}
-        <div className="relative z-10 flex items-center justify-between gap-2 my-auto">
-          <div
-            className={cn(
-              "font-mono tracking-[0.2em] uppercase whitespace-nowrap truncate",
-              size === "lg" ? "text-xs" : "text-[10px]",
-              finish.numberColor
-            )}
-          >
-            ••••&nbsp;&nbsp;••••&nbsp;&nbsp;••••&nbsp;&nbsp;{shortCode}
+        {/* Middle Row: Only shown on large hero card on product detail page */}
+        {size === "lg" && (
+          <div className="relative z-10 flex items-center justify-between gap-2 my-auto">
+            <div
+              className={cn(
+                "font-mono tracking-[0.2em] uppercase whitespace-nowrap truncate text-xs",
+                finish.numberColor
+              )}
+            >
+              ••••&nbsp;&nbsp;••••&nbsp;&nbsp;••••&nbsp;&nbsp;{shortCode}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Bottom Row: Editorial Tier Typography + Contactless & EMV Chip */}
-        <div className="relative z-10 flex items-end justify-between gap-3">
+        {/* Bottom Row: Clean Tier Typography + Contactless & EMV Chip */}
+        <div className="relative z-10 flex items-end justify-between gap-3 pt-2">
           <div className="min-w-0">
             <div
               className={cn(
                 "font-semibold tracking-tight leading-tight truncate",
-                size === "lg" ? "text-2xl" : "text-[17px]",
+                size === "lg" ? "text-2xl" : "text-[16px]",
                 finish.titleColor
               )}
             >
@@ -384,13 +385,13 @@ export function ProductCardArt({
                 finish.metaColor
               )}
             >
-              {badgeText || (isProxy ? "独享原生线路" : "自助激活卡密")} · {isProxy ? "付款秒发" : "极速直充"}
+              {badgeText || (isProxy ? "独享原生线路" : "自助直充")}
             </div>
           </div>
 
           <div className={cn("flex items-center gap-1.5 shrink-0", finish.chipColor)}>
             <ContactlessMark className={size === "lg" ? "size-4" : "size-3.5"} />
-            <CardChipMark className={size === "lg" ? "w-9 h-7" : "w-7 h-5"} />
+            <CardChipMark className={size === "lg" ? "w-9 h-7" : "w-6.5 h-5"} />
           </div>
         </div>
       </div>
