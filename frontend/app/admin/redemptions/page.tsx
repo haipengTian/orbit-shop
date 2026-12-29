@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { RefreshCw, RotateCcw, Search, Zap } from "lucide-react";
+import { RefreshCw, RotateCcw, Search, Zap, BadgePercent } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest, RedemptionOrder } from "@/lib/api";
+import { PromoEligibilityModal } from "@/components/shop/promo-checker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -66,6 +67,7 @@ export default function AdminRedemptionsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [loading, setLoading] = useState(false);
+  const [promoOpen, setPromoOpen] = useState(false);
 
   const loadLocal = useCallback(async () => {
     setLoading(true);
@@ -130,19 +132,30 @@ export default function AdminRedemptionsPage() {
         title="订阅与 CDK 兑换任务"
         description="全链路追踪每笔 CDK 兑换的选卡、上游订阅状态、服务费结算与自动续费取消结果（严禁展示用户 Session 与验证链接）"
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 text-xs"
-            onClick={() => {
-              loadLocal();
-              loadOrbitSubs();
-              loadZovoDirectOrders();
-            }}
-          >
-            <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
-            刷新
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => setPromoOpen(true)}
+            >
+              <BadgePercent className="size-3.5 mr-1.5 text-emerald-600 dark:text-emerald-400" />
+              内部检测半价资格
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => {
+                loadLocal();
+                loadOrbitSubs();
+                loadZovoDirectOrders();
+              }}
+            >
+              <RefreshCw className={`size-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
+              刷新
+            </Button>
+          </div>
         }
       />
 
@@ -388,6 +401,12 @@ export default function AdminRedemptionsPage() {
           </DataTableFrame>
         </TabsContent>
       </Tabs>
+
+      <PromoEligibilityModal
+        open={promoOpen}
+        onClose={() => setPromoOpen(false)}
+        endpoint="/api/v1/admin/check-promo"
+      />
     </div>
   );
 }

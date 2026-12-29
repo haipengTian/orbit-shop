@@ -39,7 +39,6 @@ import {
 } from "@/lib/api";
 import { BrandLogo } from "@/components/shop/storefront-header";
 import { ShopShell, ShopThemePicker, useShopTheme } from "@/components/shop/shop-theme";
-import { PromoEligibilityModal } from "@/components/shop/promo-checker";
 import {
   SpotlightCard,
   TechBackdrop,
@@ -150,7 +149,6 @@ function AgentPortalInner() {
   // Copy Sales Script Modal
   const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [copyMode, setCopyMode] = useState<"retail" | "wholesale">("retail");
-  const [promoModalOpen, setPromoModalOpen] = useState(false);
 
   // Direct Wholesale Order Modal
   const [buyProduct, setBuyProduct] = useState<AgentProduct | null>(null);
@@ -736,19 +734,6 @@ function AgentPortalInner() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPromoModalOpen(true)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 h-9 px-4 rounded-full border text-xs font-medium transition-colors cursor-pointer",
-                    isLight
-                      ? "border-emerald-600/25 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80 shadow-2xs"
-                      : "border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/15"
-                  )}
-                >
-                  <BadgePercent className="size-3.5" />
-                  <span>免费查半价资格</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => setCopyModalOpen(true)}
@@ -1767,11 +1752,6 @@ function AgentPortalInner() {
           </motion.div>
         )}
       </AnimatePresence>
-      <PromoEligibilityModal
-        open={promoModalOpen}
-        onClose={() => setPromoModalOpen(false)}
-        endpoint="/api/v1/agent/check-promo"
-      />
     </>
   );
 }

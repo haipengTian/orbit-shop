@@ -25,7 +25,6 @@ import { toast } from "sonner";
 import { apiRequest, RedeemStatusResponse, CaptchaChallenge } from "@/lib/api";
 import { ShopThemePicker, useShopTheme } from "@/components/shop/shop-theme";
 import { FloatingSupportWidget, SiteAnnouncementBar } from "@/components/shop/site-chrome";
-import { PromoEligibilityModal } from "@/components/shop/promo-checker";
 
 interface RedeemPlan {
   product_id: number;
@@ -313,7 +312,6 @@ function RedeemConsoleInner() {
   // Accordion states
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(null);
-  const [promoOpen, setPromoOpen] = useState(false);
 
   useEffect(() => {
     apiRequest<{ connected: boolean; plans: RedeemPlan[] }>("/api/v1/redeem/meta")
@@ -737,16 +735,7 @@ function RedeemConsoleInner() {
               {t.brand}
             </h1>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setPromoOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-emerald-300 bg-emerald-500/12 border border-emerald-400/30 hover:border-emerald-400/60 transition-colors cursor-pointer"
-              >
-                <Zap className="h-3.5 w-3.5" />
-                {lang === "zh" ? "免费查半价资格" : "Check 50% Promo"}
-              </button>
-
+            <div className="flex items-center gap-2">
               <Link
                 href="/"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-amber-100/90 bg-[#171412] border border-amber-500/25 hover:border-amber-400/55 transition-colors"
@@ -1424,22 +1413,6 @@ function RedeemConsoleInner() {
           </div>
         </div>
       )}
-      <PromoEligibilityModal
-        open={promoOpen}
-        onClose={() => setPromoOpen(false)}
-        defaultProduct={normalizeServiceFamily(selectedPlan?.service_code) === "grok" ? "grok" : "gpt"}
-        initialCredential={sessionText}
-        onUseCredential={(cred, prod) => {
-          setSessionText(cred);
-          const fam = prod === "grok" ? "grok" : "gpt";
-          if (serviceFamilies.includes(fam)) {
-            setSelectedService(fam);
-            const firstInFam = plans.find((p) => normalizeServiceFamily(p.service_code) === fam);
-            if (firstInFam) setSelectedProductId(firstInFam.product_id);
-          }
-          toast.success("已将凭据填入激活表单");
-        }}
-      />
       <FloatingSupportWidget />
     </div>
   );
