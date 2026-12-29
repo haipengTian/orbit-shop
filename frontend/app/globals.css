@@ -441,6 +441,43 @@ html {
   box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.32);
 }
 
+/* Crisp light-mode filter tray, view toggle, tier chips & secondary buttons */
+.shop-shell[data-shop-theme="porcelain"] .shop-pill-tray,
+.shop-shell[data-shop-theme="linen"] .shop-pill-tray {
+  background-color: var(--shop-surface) !important;
+  border-color: var(--shop-border) !important;
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.08);
+}
+
+.shop-shell[data-shop-theme="porcelain"] .shop-view-active,
+.shop-shell[data-shop-theme="linen"] .shop-view-active {
+  background-color: var(--shop-cta-bg) !important;
+  color: var(--shop-cta-fg) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .shop-tier-chip:not(.shop-tier-chip-active),
+.shop-shell[data-shop-theme="linen"] .shop-tier-chip:not(.shop-tier-chip-active) {
+  background-color: var(--shop-bg) !important;
+  border-color: var(--shop-border) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .shop-tier-chip:not(.shop-tier-chip-active):hover,
+.shop-shell[data-shop-theme="linen"] .shop-tier-chip:not(.shop-tier-chip-active):hover {
+  background-color: var(--shop-subtle-hover) !important;
+  border-color: rgba(15, 23, 42, 0.22) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .shop-secondary-btn,
+.shop-shell[data-shop-theme="linen"] .shop-secondary-btn {
+  background-color: var(--shop-surface) !important;
+  border-color: var(--shop-border) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .shop-secondary-btn:hover,
+.shop-shell[data-shop-theme="linen"] .shop-secondary-btn:hover {
+  background-color: var(--shop-subtle-hover) !important;
+}
+
 /* Redeem page warm light adjustments */
 .shop-shell[data-shop-theme="porcelain"].redeem-shell,
 .shop-shell[data-shop-theme="linen"].redeem-shell {

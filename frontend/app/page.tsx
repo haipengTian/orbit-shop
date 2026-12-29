@@ -215,6 +215,7 @@ export default function StorefrontPage() {
   const [selectedBrand, setSelectedBrand] = useState("all");
   const [viewMode, setViewMode] = useState<"grouped" | "flat">("grouped");
   const [selectedTierByBrand, setSelectedTierByBrand] = useState<Record<string, number>>({});
+  const [expandedBrands, setExpandedBrands] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -338,7 +339,7 @@ export default function StorefrontPage() {
 
         {/* Brand Filter Pills + View Mode Toggle */}
         <section className="mt-5 mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full border border-white/[0.08] bg-white/[0.025] p-1 w-fit">
+          <div className="shop-pill-tray inline-flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full border border-white/[0.08] bg-white/[0.025] p-1 w-fit">
             <button
               type="button"
               onClick={() => setSelectedBrand("all")}
@@ -394,14 +395,14 @@ export default function StorefrontPage() {
             </div>
 
             {/* View Toggle: Brand Grouped (default) vs Flat All Tiers */}
-            <div className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.025] p-0.5 text-[11px] shrink-0">
+            <div className="shop-pill-tray inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.025] p-0.5 text-[11px] shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode("grouped")}
                 className={cn(
                   "inline-flex items-center gap-1.5 h-7 px-3 rounded-full transition-colors cursor-pointer",
                   effectiveViewMode === "grouped"
-                    ? "bg-white/14 text-white font-medium"
+                    ? "shop-view-active bg-white/14 text-white font-medium"
                     : "text-zinc-400 hover:text-zinc-200"
                 )}
               >
@@ -414,7 +415,7 @@ export default function StorefrontPage() {
                 className={cn(
                   "inline-flex items-center gap-1.5 h-7 px-3 rounded-full transition-colors cursor-pointer",
                   effectiveViewMode === "flat"
-                    ? "bg-white/14 text-white font-medium"
+                    ? "shop-view-active bg-white/14 text-white font-medium"
                     : "text-zinc-400 hover:text-zinc-200"
                 )}
               >
@@ -490,6 +491,7 @@ export default function StorefrontPage() {
               return (
                 <motion.div
                   key={spec.key}
+                  className="h-full"
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{
@@ -501,13 +503,13 @@ export default function StorefrontPage() {
                   <SpotlightCard
                     accent={spec.accent}
                     className="h-full"
-                    innerClassName="p-0 flex flex-col justify-between"
+                    innerClassName="p-0"
                   >
-                    <div>
+                    <div className="flex-1 flex flex-col">
                       {/* Crisp Brand Header Strip */}
                       <div
                         className={cn(
-                          "px-5 pt-5 pb-4 border-b border-white/[0.06] bg-gradient-to-br",
+                          "px-5 pt-4 pb-3.5 border-b border-white/[0.07] bg-gradient-to-br",
                           spec.bannerBg
                         )}
                       >
@@ -526,7 +528,7 @@ export default function StorefrontPage() {
                                 <h2 className="text-[17px] font-semibold tracking-tight text-white truncate">
                                   {spec.name}
                                 </h2>
-                                <span className="text-[11px] font-mono text-zinc-500 uppercase truncate">
+                                <span className="text-[10px] font-mono text-zinc-500 uppercase truncate">
                                   {spec.org}
                                 </span>
                               </div>
@@ -542,47 +544,93 @@ export default function StorefrontPage() {
                         </div>
                       </div>
 
-                      {/* Interactive Tier Pills inside the Brand Card */}
-                      <div className="px-5 pt-4 pb-3 space-y-3">
-                        <div className="text-[11px] text-zinc-500">选择订阅档位</div>
-                        <div className="flex flex-wrap gap-2">
-                          {items.map((item) => {
-                            const isSelected = item.id === active.id;
-                            const label = getTierLabel(item);
-                            return (
+                      {/* Interactive Tier Chips inside the Brand Card */}
+                      <div className="flex-1 flex flex-col justify-between px-5 pt-3.5 pb-3.5 gap-3">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] text-zinc-500">选择订阅档位</span>
+                            {items.length > 6 && (
                               <button
-                                key={item.id}
                                 type="button"
                                 onClick={() =>
-                                  setSelectedTierByBrand((prev) => ({
+                                  setExpandedBrands((prev) => ({
                                     ...prev,
-                                    [spec.key]: item.id,
+                                    [spec.key]: !prev[spec.key],
                                   }))
                                 }
-                                className={cn(
-                                  "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-all cursor-pointer",
-                                  isSelected
-                                    ? cn("font-semibold shadow-sm", spec.pillActiveClass)
-                                    : "border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:border-white/20 hover:text-white"
-                                )}
+                                className="text-[11px] text-zinc-400 hover:text-white transition-colors cursor-pointer"
                               >
-                                {isSelected && <Check className="size-3 shrink-0" />}
-                                <span className="whitespace-nowrap">{label}</span>
-                                <span
-                                  className={cn(
-                                    "font-mono text-[11px] tabular-nums",
-                                    isSelected ? "opacity-90" : "text-zinc-500"
-                                  )}
-                                >
-                                  ¥{Math.round(Number(item.price_cny))}
-                                </span>
+                                {expandedBrands[spec.key] ? "收起部分" : `展开全部 (${items.length})`}
                               </button>
-                            );
-                          })}
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(() => {
+                              const isExpanded = Boolean(expandedBrands[spec.key]);
+                              const MAX_COLLAPSED = 6;
+                              let visibleItems = isExpanded ? items : items.slice(0, MAX_COLLAPSED);
+                              // Ensure currently active item stays visible if collapsed
+                              if (!isExpanded && !visibleItems.some((it) => it.id === active.id)) {
+                                visibleItems = [...items.slice(0, MAX_COLLAPSED - 1), active];
+                              }
+                              const hiddenCount = items.length - visibleItems.length;
+                              return (
+                                <>
+                                  {visibleItems.map((item) => {
+                                    const isSelected = item.id === active.id;
+                                    const label = getTierLabel(item);
+                                    return (
+                                      <button
+                                        key={item.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setSelectedTierByBrand((prev) => ({
+                                            ...prev,
+                                            [spec.key]: item.id,
+                                          }))
+                                        }
+                                        className={cn(
+                                          "shop-tier-chip inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all cursor-pointer",
+                                          isSelected
+                                            ? cn("shop-tier-chip-active font-semibold", spec.pillActiveClass)
+                                            : "border-white/[0.09] bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white"
+                                        )}
+                                      >
+                                        {isSelected && <Check className="size-3 shrink-0" />}
+                                        <span className="whitespace-nowrap">{label}</span>
+                                        <span
+                                          className={cn(
+                                            "font-mono text-[11px] tabular-nums",
+                                            isSelected ? "opacity-90" : "text-zinc-500"
+                                          )}
+                                        >
+                                          ¥{Math.round(Number(item.price_cny))}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                  {hiddenCount > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedBrands((prev) => ({
+                                          ...prev,
+                                          [spec.key]: true,
+                                        }))
+                                      }
+                                      className="shop-tier-chip inline-flex items-center rounded-lg border border-dashed border-white/[0.14] px-2.5 py-1.5 text-[11px] text-zinc-400 hover:text-white hover:border-white/30 transition-colors cursor-pointer"
+                                    >
+                                      +{hiddenCount} 更多档位
+                                    </button>
+                                  )}
+                                </>
+                              );
+                            })()}
+                          </div>
                         </div>
 
-                        {/* Active Tier Compact Info */}
-                        <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                        {/* Active Tier Compact Info pinned right above footer */}
+                        <div className="pt-2 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
                               className={cn(
@@ -601,11 +649,11 @@ export default function StorefrontPage() {
                       </div>
                     </div>
 
-                    {/* Price + Buy Action Footer */}
-                    <div className="px-5 py-4 border-t border-white/[0.07] flex items-center justify-between gap-3 bg-white/[0.015]">
+                    {/* Price + Buy Action Footer — ALWAYS pinned to card bottom */}
+                    <div className="mt-auto px-5 py-3.5 border-t border-white/[0.07] flex items-center justify-between gap-3 bg-white/[0.015]">
                       <div className="min-w-0">
                         <div className="flex items-baseline gap-1.5">
-                          <span className="text-[22px] font-semibold tracking-tight tabular-nums text-white">
+                          <span className="text-[21px] font-semibold tracking-tight tabular-nums text-white">
                             ¥{formatMoney(active.price_cny)}
                           </span>
                           {active.original_price_cny && origNum > priceNum && (
@@ -614,17 +662,19 @@ export default function StorefrontPage() {
                             </span>
                           )}
                         </div>
-                        {saveAmount > 0 && (
-                          <div className="text-[10px] text-emerald-400 font-mono mt-0.5">
-                            限时直降 ¥{saveAmount}
-                          </div>
-                        )}
+                        <div className="text-[10px] font-mono mt-0.5 h-3.5 leading-3.5">
+                          {saveAmount > 0 ? (
+                            <span className="text-emerald-400">限时直降 ¥{saveAmount}</span>
+                          ) : (
+                            <span className="text-zinc-500">付款秒发 · 自动发货</span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
                         <Link
                           href={`/products/${encodeURIComponent(active.slug)}`}
-                          className="h-9 px-3 rounded-full border border-white/[0.1] bg-white/[0.03] hover:bg-white/[0.08] text-xs text-zinc-300 hover:text-white inline-flex items-center transition-colors"
+                          className="shop-secondary-btn h-8.5 px-3 rounded-full border border-white/[0.1] bg-white/[0.03] hover:bg-white/[0.08] text-xs text-zinc-300 hover:text-white inline-flex items-center transition-colors"
                         >
                           详情
                         </Link>
@@ -635,7 +685,7 @@ export default function StorefrontPage() {
                           onClick={() =>
                             router.push(`/products/${encodeURIComponent(active.slug)}?buy=1`)
                           }
-                          className="h-9 px-4 rounded-full text-xs font-medium cursor-pointer bg-white text-[#050608] hover:bg-zinc-200 shadow-[0_0_20px_rgba(255,255,255,0.14)] active:scale-[0.97] transition-all"
+                          className="h-8.5 px-4 rounded-full text-xs font-medium cursor-pointer bg-white text-[#050608] hover:bg-zinc-200 shadow-[0_0_20px_rgba(255,255,255,0.14)] active:scale-[0.97] transition-all"
                         >
                           {outOfStock ? "缺货" : "立即购买"}
                         </Button>
@@ -665,6 +715,7 @@ export default function StorefrontPage() {
               return (
                 <motion.div
                   key={p.id}
+                  className="h-full"
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{

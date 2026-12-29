@@ -102,6 +102,11 @@ func sanitizePublicCopy(s string) string {
 		"ZovoCard", "平台",
 		"Orbitcard", "平台",
 		"Google Gemini Google AI ", "Google AI ",
+		"Claude AI Claude ", "Claude ",
+		"Grok (x.ai) Grok ", "Grok ",
+		"Hermes (Nous) Hermes ", "Hermes ",
+		"opencode.ai opencode ", "opencode ",
+		"Devin AI Devin ", "Devin ",
 	)
 	return strings.TrimSpace(replacer.Replace(s))
 }
