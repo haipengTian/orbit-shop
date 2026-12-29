@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { apiRequest, RedeemStatusResponse, CaptchaChallenge } from "@/lib/api";
 import { ShopThemePicker, useShopTheme } from "@/components/shop/shop-theme";
 import { FloatingSupportWidget, SiteAnnouncementBar } from "@/components/shop/site-chrome";
+import { VisitTracker } from "@/components/shop/visit-tracker";
 
 interface RedeemPlan {
   product_id: number;
@@ -717,6 +718,7 @@ function RedeemConsoleInner() {
       data-shop-theme={theme}
       className="shop-shell redeem-shell min-h-screen bg-[#090807] text-[#f5efe6] relative overflow-x-hidden selection:bg-amber-500/30 selection:text-amber-100 transition-colors duration-300"
     >
+      <VisitTracker />
       <SiteAnnouncementBar />
       {/* Subtle Warm Top Radial Glow matching Image 1 */}
       <div

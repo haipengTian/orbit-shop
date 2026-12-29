@@ -4,6 +4,7 @@ import * as React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Palette } from "lucide-react";
 import { FloatingSupportWidget, SiteAnnouncementBar } from "@/components/shop/site-chrome";
+import { VisitTracker } from "@/components/shop/visit-tracker";
 import { cn } from "@/lib/utils";
 
 export type ShopThemeId = "porcelain" | "obsidian" | "linen" | "aurora";
@@ -248,6 +249,7 @@ export function ShopShell({
         className
       )}
     >
+      <VisitTracker />
       <SiteAnnouncementBar />
       {children}
       <FloatingSupportWidget />

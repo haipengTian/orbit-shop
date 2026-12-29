@@ -32,12 +32,14 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 	})
 
 	shopH := NewShopHandler(shopSvc, payMgr, notifyMgr)
+	analyticsH := NewAnalyticsHandler(db)
 	agentH := NewAgentHandler(db, cfg, shopSvc, payMgr)
 	redeemH := NewRedeemHandler(db, cfg, redeemSvc, orbit, zovo)
 	adminH := NewAdminHandler(db, cfg, orbit, zovo, shopSvc, redeemSvc, notifyMgr)
 	zovoH := NewZovoHandler(db, cfg, zovo, redeemSvc)
 
 	orderLimiter := NewRateLimiter(20, time.Minute)
+	trackLimiter := NewRateLimiter(120, time.Minute)
 	redeemLimiter := NewRateLimiter(12, time.Minute)
 	loginLimiter := NewRateLimiter(10, time.Minute)
 
@@ -56,6 +58,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 		shop := api.Group("/shop")
 		{
 			shop.GET("/site-config", shopH.GetSiteConfig)
+			shop.POST("/track", trackLimiter.Middleware("shop_track"), analyticsH.TrackVisit)
 			shop.GET("/products", shopH.ListProducts)
 			shop.GET("/products/:slug", shopH.GetProduct)
 			shop.GET("/payment-channels", shopH.ListPaymentChannels)
@@ -108,6 +111,8 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			admin.POST("/auth/change-password", adminH.ChangePassword)
 
 			admin.GET("/dashboard", adminH.DashboardOverview)
+			admin.GET("/analytics", analyticsH.GetAnalytics)
+			admin.DELETE("/analytics/prune", analyticsH.PruneAnalytics)
 
 			// Orbitcard Direct Operations
 			orbitGroup := admin.Group("/orbit")

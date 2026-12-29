@@ -334,3 +334,19 @@ type AgentSession struct {
 	ExpiresAt time.Time `gorm:"index;not null" json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// PageVisit stores lightweight storefront visitor telemetry (PV/UV, referrer, device/browser, IP).
+type PageVisit struct {
+	ID         uint      `gorm:"primaryKey" json:"id"`
+	VisitorID  string    `gorm:"size:64;index;not null" json:"visitor_id"`
+	Path       string    `gorm:"size:255;index;not null" json:"path"`
+	PageTitle  string    `gorm:"size:128" json:"page_title"`
+	Referrer   string    `gorm:"size:255" json:"referrer"`
+	RefDomain  string    `gorm:"size:128;index" json:"ref_domain"`
+	ClientIP   string    `gorm:"size:64;index" json:"client_ip"`
+	DeviceType string    `gorm:"size:24;index" json:"device_type"` // desktop | mobile | tablet | bot
+	OS         string    `gorm:"size:32" json:"os"`
+	Browser    string    `gorm:"size:32" json:"browser"`
+	UserAgent  string    `gorm:"size:255" json:"user_agent"`
+	CreatedAt  time.Time `gorm:"index" json:"created_at"`
+}

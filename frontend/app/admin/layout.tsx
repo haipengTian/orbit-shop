@@ -28,6 +28,7 @@ import {
   TrendingDown,
   Tag,
   Users,
+  BarChart3,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest } from "@/lib/api";
@@ -89,6 +90,7 @@ const navCommerce: NavItem[] = [
   { href: "/admin/coupons", label: "优惠券与促销", icon: Tag },
   { href: "/admin/agents", label: "代理与渠道管理", icon: Users },
   { href: "/admin/orders", label: "商城收款订单", icon: ShoppingBag },
+  { href: "/admin/analytics", label: "访客与浏览统计", icon: BarChart3 },
   { href: "/admin/settings", label: "站点与支付设置", icon: Settings },
 ];
 
