@@ -195,14 +195,16 @@ function ProductDetailInner() {
     }
   }, [slug]);
 
+  const initialBuy = searchParams.get("buy") === "1";
+
   useEffect(() => {
     setCreatedOrder(null);
     setDeliveredCDKs([]);
     setDeliveredProxies([]);
     setQuantity(1);
-    setCheckoutMode(searchParams.get("buy") === "1");
+    setCheckoutMode(initialBuy);
     loadProduct();
-  }, [loadProduct, searchParams]);
+  }, [loadProduct, initialBuy]);
 
   async function handleApplyCoupon() {
     if (!product) return;
@@ -265,10 +267,6 @@ function ProductDetailInner() {
     setOtherProducts(allCatalog.filter((item) => item.slug !== next.slug).slice(0, 3));
     setFormErrors({});
     setCouponError("");
-    if (typeof window !== "undefined") {
-      const nextUrl = `/products/${encodeURIComponent(next.slug)}${checkoutMode ? "?buy=1" : ""}`;
-      window.history.replaceState(null, "", nextUrl);
-    }
   }
 
   // Re-validate coupon cleanly when quantity or selected spec changes
