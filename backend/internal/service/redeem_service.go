@@ -223,7 +223,7 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 	// evaluates live balance/card-pool eligibility on both Orbitcard and ZovoCard and selects the lowest-cost eligible channel.
 	var fallbackProduct *model.Product
 	if order.UpstreamProvider == "auto" {
-		decision := s.EvaluateAutoRoute(ctx, &product)
+		decision := s.EvaluateAutoRouteForSession(ctx, &product, in.SessionJSON)
 		if decision.SelectedProvider == "" || len(decision.Order) == 0 {
 			s.rejectAndReleaseCDK(ctx, &order, 0, "NO_ELIGIBLE_UPSTREAM", decision.Reason)
 			return nil, errors.New(decision.Reason)

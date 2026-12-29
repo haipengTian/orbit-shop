@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -293,6 +294,29 @@ func (h *RedeemHandler) CompleteCaptcha(c *gin.Context) {
 		return
 	}
 	res, err := h.redeem.CompleteZovoCaptcha(c.Request.Context(), orderNo)
+	if err != nil {
+		errJSON(c, http.StatusBadRequest, sanitizeGuestRedeemError("", err.Error()))
+		return
+	}
+	okJSON(c, res)
+}
+
+// CheckPromo handles zero-cost read-only half-price promo eligibility checks for ChatGPT / Grok.
+// Credentials are used strictly in memory and never persisted or logged.
+func (h *RedeemHandler) CheckPromo(c *gin.Context) {
+	var req struct {
+		Product     string          `json:"product"`
+		SessionJSON json.RawMessage `json:"session_json"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.SessionJSON) == 0 {
+		errJSON(c, http.StatusBadRequest, "请粘贴完整的账号登录凭据后再检测")
+		return
+	}
+	prod := strings.TrimSpace(req.Product)
+	if prod == "" {
+		prod = "gpt"
+	}
+	res, err := h.redeem.CheckPromoEligibility(c.Request.Context(), prod, req.SessionJSON)
 	if err != nil {
 		errJSON(c, http.StatusBadRequest, sanitizeGuestRedeemError("", err.Error()))
 		return

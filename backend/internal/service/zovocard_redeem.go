@@ -148,6 +148,13 @@ func (s *RedeemService) submitZovoRedemptionWithFailover(ctx context.Context, pr
 	}
 
 	zovoProd := normalizeZovoProduct(product.ServiceCode)
+	// Upgrade standard GPT Plus plans on ZovoCard to plus_auto automatically so eligible accounts capture 50% off
+	// while ineligible accounts seamlessly fall back to full price without failing.
+	if zovoProd == "gpt" && (strings.EqualFold(strings.TrimSpace(product.PlanType), "gpt-plus") || strings.EqualFold(strings.TrimSpace(product.PlanType), "plus")) {
+		cloned := *product
+		cloned.PlanType = "plus_auto"
+		product = &cloned
+	}
 	credStr, extractedEmail, err := extractZovoCredential(zovoProd, rawSession)
 	if err != nil {
 		s.rejectAndReleaseCDK(ctx, order, 0, "INVALID_CREDENTIAL", err.Error())

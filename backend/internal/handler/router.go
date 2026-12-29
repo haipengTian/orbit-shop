@@ -75,6 +75,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 		{
 			redeem.GET("/meta", redeemH.GetMeta)
 			redeem.GET("/check-cdk", redeemLimiter.Middleware("redeem_check"), redeemH.CheckCDK)
+			redeem.POST("/check-promo", redeemLimiter.Middleware("redeem_promo"), redeemH.CheckPromo)
 			redeem.POST("/submit", redeemLimiter.Middleware("redeem_submit"), redeemH.Submit)
 			redeem.GET("/orders/:orderNo", redeemH.GetOrderStatus)
 			redeem.GET("/orders/:orderNo/captcha-params", redeemH.GetCaptchaParams)
@@ -94,6 +95,7 @@ func NewRouter(db *gorm.DB, cfg *config.Config, orbit *orbitcard.Client, zovo *z
 			agent.GET("/payment-channels", agentH.ListPaymentChannels)
 			agent.POST("/orders", orderLimiter.Middleware("agent_order"), agentH.CreateOrder)
 			agent.GET("/orders", agentH.ListOrders)
+			agent.POST("/check-promo", redeemLimiter.Middleware("agent_promo"), redeemH.CheckPromo)
 		}
 
 		// Admin Auth

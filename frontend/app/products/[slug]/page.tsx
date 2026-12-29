@@ -41,6 +41,7 @@ import {
   isValidEmail,
 } from "@/components/shop/tech-primitives";
 import { ShopShell } from "@/components/shop/shop-theme";
+import { PromoEligibilityModal } from "@/components/shop/promo-checker";
 import { RollingPrice, SheenButton, APPLE_EASE } from "@/components/shop/motion-primitives";
 import { formatMoney } from "@/components/admin/ui-kit";
 import { Button } from "@/components/ui/button";
@@ -148,6 +149,7 @@ function ProductDetailInner() {
   const [createdOrder, setCreatedOrder] = useState<CreatedOrderResp | null>(null);
   const [deliveredCDKs, setDeliveredCDKs] = useState<string[]>([]);
   const [deliveredProxies, setDeliveredProxies] = useState<ProxyOrderItem[]>([]);
+  const [promoOpen, setPromoOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -947,6 +949,17 @@ function ProductDetailInner() {
                               <span>已有卡密，前往激活</span>
                               <ArrowUpRight className="size-3.5" />
                             </Button>
+                            {(resolveBrandKey(product) === "chatgpt" || resolveBrandKey(product) === "grok") && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                onClick={() => setPromoOpen(true)}
+                                className="h-10.5 rounded-full px-4 text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 gap-1.5 cursor-pointer"
+                              >
+                                <Zap className="size-3.5" />
+                                <span>免费查半价资格</span>
+                              </Button>
+                            )}
                           </div>
                         </motion.div>
                       ) : (
@@ -1343,6 +1356,11 @@ function ProductDetailInner() {
         </div>
       </main>
 
+      <PromoEligibilityModal
+        open={promoOpen}
+        onClose={() => setPromoOpen(false)}
+        defaultProduct={product && resolveBrandKey(product) === "grok" ? "grok" : "gpt"}
+      />
       <StorefrontFooter />
     </ShopShell>
   );

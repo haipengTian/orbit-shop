@@ -924,3 +924,109 @@ func TestAgentPricingAndWholesaleOrder(t *testing.T) {
 		t.Fatalf("unexpected agent order pricing/attribution: %+v", ordRes.Order)
 	}
 }
+
+func TestPromoEligibilityAndHalfPriceAutoRouteBoost(t *testing.T) {
+	// Mock Orbitcard: normal Plus costs $16.00 (open fee $2 / 3 + $0.15 = $16.82)
+	mockOrbit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/open/v1/getAccountBalance":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"available_balance":"50.00"}}`))
+		case "/api/open/v1/getProductCode":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"list":[{"product_code":"OC1","open_card_fee":"2.00","min_initial_amount":"10.00","gpt_plan_prices":[{"id":"gpt-plus","name":"Plus","price":"16.00","currency":"USD"}]}]}}`))
+		case "/api/open/v1/getSubscriptionPlans":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"enabled":true,"plans":[{"type":"gpt-plus","service_fee":"0.15"}]}}`))
+		case "/api/open/v1/getSubscriptionPaymentRegions":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"plan_type":"gpt-plus","payment_regions":[{"code":"PH","default":true}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockOrbit.Close()
+
+	// Mock ZovoCard: normal Plus costs $19.00, BUT session has half-price promo -> ~$9.50 + $0.50 + $0.15 = $10.15!
+	mockZovo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/balance":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"balance":50.0,"spendable_balance":50.0}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/products":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":[{"product_code":"ZV1","open_fee":1.5,"recharge_fee":0,"min_amount":10}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/gpt-direct/plans":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"registry":[{"key":"plus","service_fee_usd_minor":15,"purchasable":true}],"payment_regions":[{"country":"PH","currency":"PHP"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/pricing/gpt":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"prices":[{"country_code":"PH","currency":"PHP","plan":"plus","usd_amount":19.0}]}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/gpt-direct/preflight":
+			var body struct {
+				Product string `json:"product"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Product == "grok" {
+				_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"email":"grok@example.com","currentPlan":"free","promotions":{"premium_monthly_half":{"eligible":true,"discount_percent":50},"super_monthly_half":{"eligible":false}}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"email":"lucky@example.com","currentPlan":"free","promotions":{"plus_half":{"eligible":true,"discount_percent":50,"amount_minor":500,"list_amount_minor":1000}}}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockZovo.Close()
+
+	cfg := &config.Config{
+		AppEnv:            "development",
+		DBDriver:          "sqlite",
+		DBDSN:             ":memory:",
+		MasterKey:         "test-master-key-1234567890",
+		AdminInitUsername: "admin",
+		AdminInitPassword: "Admin@123456",
+	}
+	db, err := model.InitDB(cfg)
+	if err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	orbitClient, _ := orbitcard.NewClient(orbitcard.Config{
+		BaseURL:   mockOrbit.URL,
+		APIKey:    "ak_test",
+		APISecret: "sk_test",
+	})
+	zovoClient := zovocard.NewClient(zovocard.StoredConfig{
+		Enabled:       true,
+		ActiveEnv:     "sandbox",
+		SandboxAPIKey: "sk_sbx",
+	})
+	zovoClient.SetOverrideBaseURL(mockZovo.URL)
+	redeemSvc := NewRedeemService(db, cfg, orbitClient, zovoClient)
+	ctx := context.Background()
+
+	// 1. Check GPT half-price eligibility
+	gptRes, err := redeemSvc.CheckPromoEligibility(ctx, "gpt", json.RawMessage(`{"accessToken":"tok","user":{"email":"lucky@example.com"}}`))
+	if err != nil || !gptRes.Eligible || gptRes.DiscountPercent != 50 || gptRes.AccountEmail != "lu***y@example.com" {
+		t.Fatalf("unexpected GPT promo check: err=%v res=%+v", err, gptRes)
+	}
+
+	// 2. Check Grok first-month half-price eligibility
+	grokRes, err := redeemSvc.CheckPromoEligibility(ctx, "grok", json.RawMessage(`"eyJgrok_sso_token"`))
+	if err != nil || !grokRes.Eligible || grokRes.DiscountPercent != 50 {
+		t.Fatalf("unexpected Grok promo check: err=%v res=%+v", err, grokRes)
+	}
+
+	// 3. Auto-route without session -> Orbitcard ($16.82) beats ZovoCard ($19.65)
+	prod := model.Product{
+		UpstreamProvider: "auto",
+		ServiceCode:      "chatgpt",
+		PlanType:         "gpt-plus",
+		PaymentRegion:    "AUTO",
+		CardMode:         "pool_or_create",
+		CardMaxUsage:     3,
+	}
+	noSess := redeemSvc.EvaluateAutoRoute(ctx, &prod)
+	if noSess.SelectedProvider != "orbitcard" {
+		t.Fatalf("without session expected orbitcard ($16.82 < $19.65), got %+v", noSess)
+	}
+
+	// 4. Auto-route WITH half-price-eligible session -> ZovoCard plus_auto ($10.15) beats Orbitcard ($16.82)!
+	withSess := redeemSvc.EvaluateAutoRouteForSession(ctx, &prod, json.RawMessage(`{"accessToken":"tok","user":{"email":"lucky@example.com"}}`))
+	if withSess.SelectedProvider != "zovocard" || withSess.Zovo.PlanKey != "plus_auto" || withSess.Zovo.TotalCostUSD >= noSess.Orbit.TotalCostUSD {
+		t.Fatalf("with half-price session expected zovocard plus_auto winner, got %+v", withSess)
+	}
+}

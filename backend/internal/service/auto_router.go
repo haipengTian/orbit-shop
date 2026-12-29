@@ -71,9 +71,9 @@ func toOrbitGPTPlan(planType string) string {
 func toZovoGPTPlan(planType string) string {
 	s := strings.ToLower(strings.TrimSpace(planType))
 	switch s {
-	case "gpt-plus", "plus":
-		return "plus"
-	case "plus_auto":
+	case "gpt-plus", "plus", "plus_auto":
+		// Always prefer plus_auto on ZovoCard: captures OpenAI 50% promo automatically when eligible,
+		// and seamlessly falls back to full price without failing when ineligible (same $0.15 fee).
 		return "plus_auto"
 	case "plus_half":
 		return "plus_half"
@@ -103,18 +103,28 @@ func round2(v float64) float64 {
 }
 
 // EvaluateAutoRoute checks live balance, card pool availability, and real-time total cost on BOTH Orbitcard and ZovoCard.
-// Selection rule:
-//   - If only one upstream can fulfill, select that upstream.
-//   - If both upstreams can fulfill, select whichever has the lower TotalCostUSD (tie-break: pool-ready card -> ZovoCard).
 func (s *RedeemService) EvaluateAutoRoute(ctx context.Context, product *model.Product) *AutoRouteDecision {
-	evalCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	return s.EvaluateAutoRouteForSession(ctx, product, nil)
+}
+
+// EvaluateAutoRouteForSession additionally probes ZovoCard's zero-cost preflight for ChatGPT Plus orders
+// when rawSession is provided: if the customer account has OpenAI half-price promo eligibility,
+// ZovoCard's effective cost halves (~$8 vs ~$16) and automatically wins the route!
+func (s *RedeemService) EvaluateAutoRouteForSession(ctx context.Context, product *model.Product, rawSession json.RawMessage) *AutoRouteDecision {
+	evalCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
 	var (
-		orbitCand UpstreamCandidate
-		zovoCand  UpstreamCandidate
-		wg        sync.WaitGroup
+		orbitCand    UpstreamCandidate
+		zovoCand     UpstreamCandidate
+		halfEligible bool
+		wg           sync.WaitGroup
 	)
+
+	shouldProbeHalf := len(rawSession) > 0 &&
+		isGPTServiceCode(product.ServiceCode) &&
+		toZovoGPTPlan(product.PlanType) == "plus_auto" &&
+		s.zovo != nil && s.zovo.IsConfigured()
 
 	wg.Add(2)
 	go func() {
@@ -125,6 +135,15 @@ func (s *RedeemService) EvaluateAutoRoute(ctx context.Context, product *model.Pr
 		defer wg.Done()
 		zovoCand = s.evaluateZovoCandidate(evalCtx, product)
 	}()
+	if shouldProbeHalf {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if res, err := s.CheckPromoEligibility(evalCtx, "gpt", rawSession); err == nil && res != nil && res.Eligible {
+				halfEligible = true
+			}
+		}()
+	}
 	wg.Wait()
 
 	// Cross-fill plan reference price if Orbitcard didn't return gpt_plan_prices
@@ -132,6 +151,15 @@ func (s *RedeemService) EvaluateAutoRoute(ctx context.Context, product *model.Pr
 		maxUses := float64(maxInt(1, product.CardMaxUsage))
 		orbitCand.PlanPriceUSD = zovoCand.PlanPriceUSD
 		orbitCand.TotalCostUSD = round2(orbitCand.PlanPriceUSD + (orbitCand.OpenFeeUSD / maxUses) + orbitCand.ServiceFeeUSD)
+	}
+
+	// If account is confirmed half-price eligible and ZovoCard can fulfill, reflect the ~50% real settlement cost
+	// so ZovoCard plus_auto automatically captures the discount (card balance stays prepared at full price for safety).
+	if halfEligible && zovoCand.CanFulfill && zovoCand.PlanPriceUSD > 0 {
+		maxUses := float64(maxInt(1, product.CardMaxUsage))
+		halfPlanUSD := round2(zovoCand.PlanPriceUSD * 0.5)
+		zovoCand.TotalCostUSD = round2(halfPlanUSD + (zovoCand.OpenFeeUSD / maxUses) + (halfPlanUSD * zovoCand.RechargeFeePct / 100.0) + zovoCand.ServiceFeeUSD)
+		zovoCand.Reason = fmt.Sprintf("命中账号半价资格（预估仅 $%.2f）· %s", zovoCand.TotalCostUSD, zovoCand.Reason)
 	}
 
 	decision := &AutoRouteDecision{
@@ -154,7 +182,11 @@ func (s *RedeemService) EvaluateAutoRoute(ctx context.Context, product *model.Pr
 		if zovoCand.TotalCostUSD < orbitCand.TotalCostUSD-0.005 {
 			decision.SelectedProvider = "zovocard"
 			decision.Order = []string{"zovocard", "orbitcard"}
-			decision.Reason = fmt.Sprintf("双通道均满足，ZovoCard 成本更低（$%.2f vs Orbitcard $%.2f，省 $%.2f）", zovoCand.TotalCostUSD, orbitCand.TotalCostUSD, diff)
+			if halfEligible {
+				decision.Reason = fmt.Sprintf("检测到账号支持 Plus 半价，自动择优走 ZovoCard plus_auto（预估 $%.2f vs Orbitcard $%.2f，省 $%.2f）", zovoCand.TotalCostUSD, orbitCand.TotalCostUSD, diff)
+			} else {
+				decision.Reason = fmt.Sprintf("双通道均满足，ZovoCard 成本更低（$%.2f vs Orbitcard $%.2f，省 $%.2f）", zovoCand.TotalCostUSD, orbitCand.TotalCostUSD, diff)
+			}
 		} else if orbitCand.TotalCostUSD < zovoCand.TotalCostUSD-0.005 {
 			decision.SelectedProvider = "orbitcard"
 			decision.Order = []string{"orbitcard", "zovocard"}
