@@ -39,18 +39,12 @@ import {
   isValidEmail,
 } from "@/components/shop/tech-primitives";
 import { ShopShell } from "@/components/shop/shop-theme";
+import { RollingPrice, SheenButton, APPLE_EASE } from "@/components/shop/motion-primitives";
 import { formatMoney } from "@/components/admin/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
 interface PaymentChannelGroup {
@@ -496,32 +490,30 @@ function ProductDetailInner() {
 
                   {/* Right Column: Title, Price, and Smooth Checkout Flow */}
                   <div className="md:col-span-7 space-y-5">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-400">
-                        <span className="text-sky-300">{product.service_code === "grok" ? "X.AI" : "OPENAI"}</span>
-                        <span className="text-zinc-600">{"//"}</span>
-                        <span>{product.plan_badge || product.plan_type}</span>
-                        {product.payment_region && (
-                          <>
-                            <span className="text-zinc-600">{"//"}</span>
-                            <span>{product.payment_region} REGION</span>
-                          </>
-                        )}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-[11px] font-medium text-zinc-400">
+                        <span className="inline-flex items-center rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-zinc-200">
+                          {product.category || "AI 订阅"}
+                        </span>
+                        <span className="font-mono text-zinc-500">
+                          {product.plan_badge || product.plan_type}
+                        </span>
                       </div>
-                      <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight leading-tight bg-gradient-to-b from-white via-white to-zinc-300 bg-clip-text text-transparent">
+                      <h1 className="text-2xl sm:text-[30px] font-semibold tracking-[-0.03em] leading-tight text-white">
                         {product.title}
                       </h1>
                       <p className="text-[13px] text-zinc-400 leading-relaxed">
-                        {product.subtitle || "正规虚拟卡渠道自助发卡，支付成功后自动发放高熵 CDK 卡密。"}
+                        {product.subtitle || "正规独立虚拟卡直充本人账号，支付成功后即时发放高熵 CDK 卡密。"}
                       </p>
                     </div>
 
-                    {/* Obsidian Price & Stock Telemetry Strip */}
+                    {/* Clean Retail Price & Availability Strip */}
                     <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
                       <div className="flex items-baseline gap-2.5 flex-wrap">
-                        <span className="text-3xl font-semibold tracking-tight tabular-nums text-white">
-                          ¥{formatMoney(product.price_cny)}
-                        </span>
+                        <RollingPrice
+                          value={product.price_cny}
+                          className="text-3xl font-semibold text-white"
+                        />
                         {product.original_price_cny && origNum > priceNum && (
                           <span className="text-sm text-zinc-500 line-through tabular-nums">
                             ¥{formatMoney(product.original_price_cny)}
@@ -529,34 +521,32 @@ function ProductDetailInner() {
                         )}
                         {saveAmount > 0 && (
                           <span className="rounded-full border border-emerald-400/25 bg-emerald-400/[0.1] px-2.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
-                            SAVE ¥{saveAmount}
+                            立省 ¥{saveAmount}
                           </span>
                         )}
                       </div>
 
                       <div className="flex items-center gap-5 text-xs tabular-nums">
                         <div>
-                          <div className="font-mono text-[10px] uppercase text-zinc-500">STOCK</div>
+                          <div className="text-[10px] text-zinc-500">库存状态</div>
                           <div className="mt-0.5 font-medium text-white flex items-center gap-1.5">
                             <span
                               className={cn(
                                 "size-1.5 rounded-full",
-                                outOfStock
-                                  ? "bg-zinc-600"
-                                  : "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                                outOfStock ? "bg-zinc-600" : "bg-emerald-500"
                               )}
                             />
                             {product.stock_mode === "auto_generate"
-                              ? "充足"
+                              ? "现货充足"
                               : stock > 0
-                              ? `${stock} 枚`
-                              : "缺货"}
+                              ? `剩余 ${stock} 枚`
+                              : "暂时缺货"}
                           </div>
                         </div>
                         <div className="h-7 w-px bg-white/[0.08]" />
                         <div>
-                          <div className="font-mono text-[10px] uppercase text-zinc-500">SOLD</div>
-                          <div className="mt-0.5 font-medium text-white">{product.sold_count} 笔</div>
+                          <div className="text-[10px] text-zinc-500">交付方式</div>
+                          <div className="mt-0.5 font-medium text-white">付款秒发</div>
                         </div>
                       </div>
                     </div>
@@ -793,50 +783,49 @@ function ProductDetailInner() {
                       ) : !checkoutMode ? (
                         <motion.div
                           key="overview"
-                          initial={{ opacity: 0, y: 6 }}
+                          initial={{ opacity: 0, y: 8 }}
                           animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
-                          transition={{ duration: 0.2 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.24, ease: APPLE_EASE }}
                           className="space-y-5"
                         >
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                            <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 space-y-1">
-                              <div className="font-mono text-[10px] text-sky-300">01 // PAY</div>
-                              <div className="font-medium text-zinc-100">免注册下单</div>
+                            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-3.5 space-y-1">
+                              <div className="font-mono text-[10px] text-zinc-500">STEP 01</div>
+                              <div className="font-semibold text-zinc-100">免注册下单</div>
                               <div className="text-[11px] text-zinc-400 leading-relaxed">
                                 填写邮箱与查单密码完成付款
                               </div>
                             </div>
-                            <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 space-y-1">
-                              <div className="font-mono text-[10px] text-emerald-300">02 // ISSUE</div>
-                              <div className="font-medium text-zinc-100">即时发卡</div>
+                            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-3.5 space-y-1">
+                              <div className="font-mono text-[10px] text-zinc-500">STEP 02</div>
+                              <div className="font-semibold text-zinc-100">即时发卡</div>
                               <div className="text-[11px] text-zinc-400 leading-relaxed">
-                                系统自动校验回执发放高熵 CDK
+                                自动核账发卡并同步邮件送达
                               </div>
                             </div>
-                            <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 space-y-1">
-                              <div className="font-mono text-[10px] text-amber-300">03 // REDEEM</div>
-                              <div className="font-medium text-zinc-100">自助激活</div>
+                            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-3.5 space-y-1">
+                              <div className="font-mono text-[10px] text-zinc-500">STEP 03</div>
+                              <div className="font-semibold text-zinc-100">自助激活</div>
                               <div className="text-[11px] text-zinc-400 leading-relaxed">
-                                前往激活控制台提交 Session 充值
+                                前往激活控制台一键完成直充
                               </div>
                             </div>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-3 pt-1">
-                            <Button
-                              type="button"
+                            <SheenButton
                               disabled={outOfStock}
                               onClick={() => setCheckoutMode(true)}
-                              className="h-10 rounded-full px-8 text-xs font-semibold bg-white text-[#050608] hover:bg-zinc-200 shadow-[0_0_24px_rgba(255,255,255,0.2)] cursor-pointer active:scale-[0.98] transition-all"
+                              className="h-10.5 px-8 text-xs font-semibold bg-white text-[#050608] hover:bg-zinc-200 shadow-[0_12px_28px_-10px_rgba(255,255,255,0.28)]"
                             >
                               {outOfStock ? "暂时缺货" : "立即购买"}
-                            </Button>
+                            </SheenButton>
                             <Button
                               type="button"
                               variant="outline"
                               onClick={() => router.push("/redeem")}
-                              className="h-10 rounded-full px-5 text-xs font-medium border-white/[0.14] bg-white/[0.03] text-zinc-100 hover:bg-white/[0.08] shadow-none gap-1.5 cursor-pointer"
+                              className="h-10.5 rounded-full px-5 text-xs font-medium border-white/[0.14] bg-white/[0.03] text-zinc-100 hover:bg-white/[0.08] shadow-none gap-1.5 cursor-pointer"
                             >
                               <span>已有卡密，前往激活</span>
                               <ArrowUpRight className="size-3.5" />
@@ -1089,24 +1078,29 @@ function ProductDetailInner() {
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-white/[0.08]">
-                            <div className="text-xs text-zinc-400">
-                              应付总额
-                              <span className="ml-2 text-2xl font-semibold text-white font-mono tabular-nums">
-                                ¥{appliedCoupon ? appliedCoupon.final_amount : (Number(product.price_cny) * quantity).toFixed(2)}
-                              </span>
+                            <div className="flex items-baseline gap-2 text-xs text-zinc-400">
+                              <span>应付总额</span>
+                              <RollingPrice
+                                value={
+                                  appliedCoupon
+                                    ? appliedCoupon.final_amount
+                                    : (Number(product.price_cny) * quantity).toFixed(2)
+                                }
+                                className="text-2xl font-semibold text-white"
+                              />
                               {appliedCoupon && (
-                                <span className="ml-2 text-[11px] text-zinc-500 line-through font-mono">
+                                <span className="text-[11px] text-zinc-500 line-through font-mono">
                                   ¥{(Number(product.price_cny) * quantity).toFixed(2)}
                                 </span>
                               )}
                             </div>
-                            <Button
+                            <SheenButton
                               type="submit"
                               disabled={submitting}
-                              className="h-10 rounded-full px-7 text-xs font-semibold bg-white text-[#050608] hover:bg-zinc-200 shadow-[0_0_24px_rgba(255,255,255,0.2)] cursor-pointer active:scale-[0.98] transition-all"
+                              className="h-10.5 px-7 text-xs font-semibold bg-white text-[#050608] hover:bg-zinc-200 shadow-[0_12px_28px_-10px_rgba(255,255,255,0.28)]"
                             >
                               {submitting ? "正在创建订单..." : "确认下单并支付"}
-                            </Button>
+                            </SheenButton>
                           </div>
                         </motion.form>
                       )}

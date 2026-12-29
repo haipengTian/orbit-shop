@@ -775,16 +775,11 @@ function RedeemConsoleInner() {
               </div>
 
               <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#161311] border border-white/10 text-xs">
-                <span className="relative flex h-2 w-2">
-                  {connected && (
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-                  )}
-                  <span
-                    className={`relative inline-flex rounded-full h-2 w-2 ${
-                      connected ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-amber-400"
-                    }`}
-                  />
-                </span>
+                <span
+                  className={`inline-flex rounded-full h-2 w-2 ${
+                    connected ? "bg-emerald-500" : "bg-amber-400"
+                  }`}
+                />
                 <span className="text-zinc-200">{connected ? t.connected : t.disconnected}</span>
               </div>
             </div>
@@ -793,8 +788,13 @@ function RedeemConsoleInner() {
           <div className="h-px w-full bg-gradient-to-r from-amber-500/40 via-amber-500/15 to-transparent" />
         </header>
 
-        {/* Balanced 2-Column Layout matching Image 1 */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Balanced 2-Column Layout with Smooth Entrance */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch"
+        >
           {/* Left Activation Console Card */}
           <section className="lg:col-span-8 rounded-2xl bg-[#13110f]/95 border border-amber-500/20 p-6 sm:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.65)] flex flex-col justify-between space-y-6">
             <div className="space-y-5">
@@ -1369,7 +1369,7 @@ function RedeemConsoleInner() {
               </div>
             </div>
           </aside>
-        </div>
+        </motion.div>
       </div>
 
       {/* Status Lookup Modal */}

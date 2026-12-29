@@ -197,6 +197,23 @@ html {
     80% { transform: rotate(-1deg); }
     100% { transform: rotate(0deg); }
   }
+
+  @keyframes beam-slide {
+    0% {
+      transform: translateX(-120%);
+      opacity: 0;
+    }
+    20% {
+      opacity: 1;
+    }
+    80% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateX(360%);
+      opacity: 0;
+    }
+  }
 }
 
 /* Prevent browser password/autofill managers from turning dark obsidian inputs bright white */
@@ -222,28 +239,28 @@ html {
  * ========================================================================= */
 
 .shop-shell[data-shop-theme="obsidian"] {
-  background-color: #050608;
+  background-color: #09090b;
   color: #f4f4f5;
 }
 
 .shop-shell[data-shop-theme="aurora"] {
-  background-color: #06091a;
+  background-color: #080b18;
   color: #eef2ff;
 }
 
-/* Light themes: Porcelain (crisp Apple/Stripe white) & Linen (warm cream parchment) */
+/* Light themes: Porcelain (crisp Apple Studio white) & Linen (warm cream parchment) */
 .shop-shell[data-shop-theme="porcelain"] {
-  --shop-bg: #f5f7fa;
+  --shop-bg: #fafafb;
   --shop-surface: #ffffff;
-  --shop-subtle: rgba(15, 23, 42, 0.04);
-  --shop-subtle-hover: rgba(15, 23, 42, 0.08);
-  --shop-border: rgba(15, 23, 42, 0.1);
-  --shop-border-soft: rgba(15, 23, 42, 0.07);
-  --shop-ink: #0f172a;
-  --shop-ink-2: #334155;
-  --shop-ink-3: #64748b;
-  --shop-cta-bg: #0f172a;
-  --shop-cta-hover: #1e293b;
+  --shop-subtle: rgba(15, 23, 42, 0.038);
+  --shop-subtle-hover: rgba(15, 23, 42, 0.072);
+  --shop-border: rgba(15, 23, 42, 0.085);
+  --shop-border-soft: rgba(15, 23, 42, 0.055);
+  --shop-ink: #111113;
+  --shop-ink-2: #3f3f46;
+  --shop-ink-3: #71717a;
+  --shop-cta-bg: #111113;
+  --shop-cta-hover: #27272a;
   --shop-cta-fg: #ffffff;
   --shop-input-bg: #ffffff;
   color-scheme: light;
@@ -252,17 +269,17 @@ html {
 }
 
 .shop-shell[data-shop-theme="linen"] {
-  --shop-bg: #f6f2ea;
+  --shop-bg: #f5f1e8;
   --shop-surface: #fffdf9;
-  --shop-subtle: rgba(68, 51, 34, 0.045);
-  --shop-subtle-hover: rgba(68, 51, 34, 0.09);
-  --shop-border: rgba(68, 51, 34, 0.12);
-  --shop-border-soft: rgba(68, 51, 34, 0.08);
+  --shop-subtle: rgba(68, 51, 34, 0.042);
+  --shop-subtle-hover: rgba(68, 51, 34, 0.085);
+  --shop-border: rgba(68, 51, 34, 0.11);
+  --shop-border-soft: rgba(68, 51, 34, 0.07);
   --shop-ink: #1f1914;
   --shop-ink-2: #463a2f;
   --shop-ink-3: #75675a;
-  --shop-cta-bg: #261e17;
-  --shop-cta-hover: #3b2f24;
+  --shop-cta-bg: #241c15;
+  --shop-cta-hover: #3a2e23;
   --shop-cta-fg: #fffaf3;
   --shop-input-bg: #fffdf9;
   color-scheme: light;

@@ -31,6 +31,8 @@ import {
   isValidEmail,
 } from "@/components/shop/tech-primitives";
 import { ShopShell } from "@/components/shop/shop-theme";
+import { SheenButton, APPLE_EASE } from "@/components/shop/motion-primitives";
+import { motion } from "motion/react";
 import { StatusBadge, formatMoney } from "@/components/admin/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -193,28 +195,30 @@ function OrdersLookupContent() {
       <TechBackdrop />
       <StorefrontHeader />
 
-      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 pb-16">
-        {/* Precision Telemetry Page Header */}
-        <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-6 border-b border-white/[0.08]">
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-12 pb-16">
+        {/* Clean Apple / Swiss Page Header */}
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: APPLE_EASE }}
+          className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-7 border-b border-white/[0.08]"
+        >
           <div className="space-y-1.5">
-            <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-sky-300/90">
-              ORDER LOOKUP {"//"} SELF-SERVICE VAULT
-            </div>
-            <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight bg-gradient-to-b from-white via-white to-zinc-400 bg-clip-text text-transparent">
+            <h1 className="text-2xl sm:text-[32px] font-semibold tracking-[-0.03em] text-white">
               订单与卡密查询
             </h1>
             <p className="text-[13px] text-zinc-400 leading-relaxed">
-              凭订单号或下单邮箱搭配查单密码，随时自助提取已购高熵 CDK 卡密。
+              凭订单号或下单邮箱搭配查单密码，随时自助提取已购卡密与静态住宅线路。
             </p>
           </div>
 
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.03] px-3 py-1.5 text-[11px] text-zinc-400 shrink-0">
-            <ShieldCheck className="size-3.5 text-emerald-400" />
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.03] px-3.5 py-1.5 text-[11px] text-zinc-400 shrink-0">
+            <ShieldCheck className="size-3.5 text-emerald-500" />
             <span className="text-zinc-200 font-medium">免注册查单</span>
             <span className="text-zinc-700">·</span>
             <span>长期保留提取记录</span>
           </div>
-        </section>
+        </motion.section>
 
         {/* Balanced 12-Column Grid */}
         <section className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -338,14 +342,14 @@ function OrdersLookupContent() {
 
               <TechFieldError message={fieldErrors.form} />
 
-              <Button
+              <SheenButton
                 type="submit"
                 disabled={loading}
-                className="w-full h-10 rounded-full text-xs font-semibold bg-white text-[#050608] hover:bg-zinc-200 shadow-[0_0_24px_rgba(255,255,255,0.18)] gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
+                className="w-full h-10.5 text-xs font-semibold bg-white text-[#050608] hover:bg-zinc-200 shadow-[0_12px_28px_-10px_rgba(255,255,255,0.22)]"
               >
                 <Search className="size-3.5" />
                 <span>{loading ? "正在查询..." : "查询订单与卡密"}</span>
-              </Button>
+              </SheenButton>
             </form>
 
             <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3 text-[11px] text-zinc-400 leading-relaxed space-y-2">
