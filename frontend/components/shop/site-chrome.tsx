@@ -65,7 +65,7 @@ export function SiteAnnouncementBar() {
           ? "bg-emerald-50/95 border-emerald-200/80 text-emerald-950"
           : "bg-emerald-500/12 border-emerald-400/20 text-emerald-200"
         : isLight
-          ? "bg-slate-900 text-white border-slate-800"
+          ? "shop-on-dark bg-slate-900 text-white border-slate-800"
           : "bg-white/[0.06] border-white/[0.08] text-zinc-100";
 
   return (
@@ -123,7 +123,7 @@ export function FloatingSupportWidget() {
         className={cn(
           "shop-theme-trigger fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 h-10 px-4 rounded-full border text-xs font-medium cursor-pointer",
           isLight
-            ? "bg-[#111113] text-white border-black/10 hover:bg-[#222226] shadow-[0_14px_34px_-8px_rgba(15,23,42,0.32)]"
+            ? "shop-on-dark bg-[#111113] text-white border-black/10 hover:bg-[#222226] shadow-[0_14px_34px_-8px_rgba(15,23,42,0.32)]"
             : "bg-[#16181f]/95 text-zinc-100 border-white/[0.12] hover:border-white/25 backdrop-blur-xl shadow-[0_16px_40px_-10px_rgba(0,0,0,0.75)]"
         )}
       >

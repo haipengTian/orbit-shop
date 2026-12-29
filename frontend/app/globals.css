@@ -298,9 +298,17 @@ html {
   --tw-prose-bullets: var(--shop-ink-3);
 }
 
-/* Typography polarity for light themes */
-.shop-shell[data-shop-theme="porcelain"] .text-white:not(.card-art-preserve *):not(.shop-theme-menu *),
-.shop-shell[data-shop-theme="linen"] .text-white:not(.card-art-preserve *):not(.shop-theme-menu *) {
+/* Explicit pure-white ink on dark pills / dark buttons in light themes */
+.shop-shell[data-shop-theme="porcelain"] .shop-on-dark,
+.shop-shell[data-shop-theme="porcelain"] .shop-on-dark :not(.text-emerald-400),
+.shop-shell[data-shop-theme="linen"] .shop-on-dark,
+.shop-shell[data-shop-theme="linen"] .shop-on-dark :not(.text-emerald-400) {
+  color: #ffffff !important;
+}
+
+/* Typography polarity for legacy dark-first subpages on light themes */
+.shop-shell[data-shop-theme="porcelain"] .text-white:not(.card-art-preserve *):not(.shop-theme-menu *):not(.shop-on-dark):not(.shop-on-dark *):not([class*="bg-[#111113]"]):not([class*="bg-slate-900"]):not([class*="bg-[#1677ff]"]):not([class*="bg-[#07c160]"]):not([class*="bg-zinc-600"]),
+.shop-shell[data-shop-theme="linen"] .text-white:not(.card-art-preserve *):not(.shop-theme-menu *):not(.shop-on-dark):not(.shop-on-dark *):not([class*="bg-[#111113]"]):not([class*="bg-slate-900"]):not([class*="bg-[#1677ff]"]):not([class*="bg-[#07c160]"]):not([class*="bg-zinc-600"]) {
   color: var(--shop-ink);
 }
 
@@ -393,6 +401,7 @@ html {
 }
 
 .shop-shell[data-shop-theme="porcelain"] [class*="bg-[#07090d]"],
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-[#0b0c10]"],
 .shop-shell[data-shop-theme="porcelain"] [class*="bg-[#0d0c0b]"],
 .shop-shell[data-shop-theme="porcelain"] [class*="bg-[#13110f]"],
 .shop-shell[data-shop-theme="porcelain"] [class*="bg-[#161311]"],
@@ -400,6 +409,7 @@ html {
 .shop-shell[data-shop-theme="porcelain"] [class*="bg-[#1a1714]"],
 .shop-shell[data-shop-theme="porcelain"] [class*="bg-[#1b1815]"],
 .shop-shell[data-shop-theme="linen"] [class*="bg-[#07090d]"],
+.shop-shell[data-shop-theme="linen"] [class*="bg-[#0b0c10]"],
 .shop-shell[data-shop-theme="linen"] [class*="bg-[#0d0c0b]"],
 .shop-shell[data-shop-theme="linen"] [class*="bg-[#13110f]"],
 .shop-shell[data-shop-theme="linen"] [class*="bg-[#161311]"],
@@ -410,7 +420,7 @@ html {
   color: var(--shop-ink) !important;
 }
 
-/* Primary inverted buttons & active pills (bg-white text-[#050608]) -> crisp dark ink CTA on light themes */
+/* Primary inverted buttons (bg-white text-[#050608]) -> crisp dark ink CTA on light themes */
 .shop-shell[data-shop-theme="porcelain"] .bg-white.text-\[\#050608\],
 .shop-shell[data-shop-theme="linen"] .bg-white.text-\[\#050608\] {
   background-color: var(--shop-cta-bg) !important;
@@ -423,16 +433,10 @@ html {
   background-color: var(--shop-cta-hover) !important;
 }
 
-/* Active brand filter pill & nav underline */
+/* Legacy active buttons using text-[#050608] */
 .shop-shell[data-shop-theme="porcelain"] button.text-\[\#050608\],
 .shop-shell[data-shop-theme="linen"] button.text-\[\#050608\] {
   color: var(--shop-cta-fg) !important;
-}
-
-.shop-shell[data-shop-theme="porcelain"] span.bg-white,
-.shop-shell[data-shop-theme="linen"] span.bg-white {
-  background-color: var(--shop-cta-bg) !important;
-  box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.3) !important;
 }
 
 /* Hover states on light themes */

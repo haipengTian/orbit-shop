@@ -518,7 +518,7 @@ export function HeroCardShowcase({
                 "relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
                 selected
                   ? isLight
-                    ? "text-white"
+                    ? "shop-on-dark text-white"
                     : "text-[#09090b]"
                   : isLight
                     ? "text-slate-600 hover:text-slate-950 bg-slate-900/[0.04] hover:bg-slate-900/[0.08]"

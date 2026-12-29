@@ -435,7 +435,7 @@ function StorefrontContent() {
                 className={cn(
                   "h-11 px-6 text-[13px]",
                   isLight
-                    ? "bg-[#111113] text-white hover:bg-[#232328] shadow-[0_14px_30px_-12px_rgba(15,23,42,0.45)]"
+                    ? "shop-on-dark bg-[#111113] text-white hover:bg-[#232328] shadow-[0_14px_30px_-12px_rgba(15,23,42,0.45)]"
                     : "bg-white text-[#09090b] hover:bg-zinc-100 shadow-[0_14px_32px_-12px_rgba(255,255,255,0.28)]"
                 )}
               >
@@ -602,7 +602,7 @@ function StorefrontContent() {
                           "relative inline-flex items-center gap-1.5 h-7 px-3 rounded-full transition-colors cursor-pointer",
                           active
                             ? isLight
-                              ? "text-white font-medium"
+                              ? "shop-on-dark text-white font-medium"
                               : "text-[#09090b] font-medium"
                             : isLight
                               ? "text-slate-500 hover:text-slate-900"
@@ -637,7 +637,7 @@ function StorefrontContent() {
                   "relative h-8 px-4 rounded-full text-xs font-medium transition-colors cursor-pointer border",
                   selectedBrand === "all"
                     ? isLight
-                      ? "border-transparent text-white"
+                      ? "shop-on-dark border-transparent text-white"
                       : "border-transparent text-[#09090b]"
                     : isLight
                       ? "border-slate-900/[0.08] bg-white text-slate-600 hover:text-slate-950 hover:border-slate-900/18"
@@ -670,7 +670,7 @@ function StorefrontContent() {
                       "relative h-8 px-4 rounded-full text-xs font-medium transition-colors cursor-pointer border inline-flex items-center gap-1.5",
                       active
                         ? isLight
-                          ? "border-transparent text-white"
+                          ? "shop-on-dark border-transparent text-white"
                           : "border-transparent text-[#09090b]"
                         : isLight
                           ? "border-slate-900/[0.08] bg-white text-slate-600 hover:text-slate-950 hover:border-slate-900/18"
@@ -1108,7 +1108,7 @@ function StorefrontContent() {
                                 className={cn(
                                   "h-9 px-4 text-xs",
                                   isLight
-                                    ? "bg-[#111113] text-white hover:bg-[#27272a] shadow-[0_8px_20px_-8px_rgba(15,23,42,0.45)]"
+                                    ? "shop-on-dark bg-[#111113] text-white hover:bg-[#27272a] shadow-[0_8px_20px_-8px_rgba(15,23,42,0.45)]"
                                     : "bg-white text-[#09090b] hover:bg-zinc-200 shadow-[0_8px_20px_-8px_rgba(255,255,255,0.22)]"
                                 )}
                               >
@@ -1251,7 +1251,7 @@ function StorefrontContent() {
                                 className={cn(
                                   "h-8 px-3.5 text-xs shrink-0",
                                   isLight
-                                    ? "bg-[#111113] text-white hover:bg-[#27272a]"
+                                    ? "shop-on-dark bg-[#111113] text-white hover:bg-[#27272a]"
                                     : "bg-white text-[#09090b] hover:bg-zinc-200"
                                 )}
                               >
