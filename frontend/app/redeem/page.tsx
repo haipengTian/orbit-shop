@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiRequest, RedeemStatusResponse, CaptchaChallenge } from "@/lib/api";
+import { ShopThemePicker, useShopTheme } from "@/components/shop/shop-theme";
 
 interface RedeemPlan {
   product_id: number;
@@ -241,6 +242,7 @@ const i18n = {
 
 function RedeemConsoleInner() {
   const searchParams = useSearchParams();
+  const { theme } = useShopTheme();
   const [lang, setLang] = useState<"zh" | "en">("zh");
   const t = i18n[lang];
 
@@ -619,7 +621,10 @@ function RedeemConsoleInner() {
       : null;
 
   return (
-    <div className="min-h-screen bg-[#090807] text-[#f5efe6] relative overflow-x-hidden selection:bg-amber-500/30 selection:text-amber-100">
+    <div
+      data-shop-theme={theme}
+      className="shop-shell redeem-shell min-h-screen bg-[#090807] text-[#f5efe6] relative overflow-x-hidden selection:bg-amber-500/30 selection:text-amber-100 transition-colors duration-300"
+    >
       {/* Subtle Warm Top Radial Glow matching Image 1 */}
       <div
         className="pointer-events-none fixed inset-x-0 top-0 h-[360px] opacity-55"
@@ -652,6 +657,8 @@ function RedeemConsoleInner() {
               >
                 {lang === "zh" ? "订单查询" : "Orders"}
               </Link>
+
+              <ShopThemePicker compact />
 
               <div className="inline-flex items-center rounded-full bg-[#161311] border border-white/10 p-0.5 text-xs">
                 <button

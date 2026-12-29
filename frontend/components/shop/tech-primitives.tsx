@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { AlertCircle } from "lucide-react";
+import { useShopTheme } from "@/components/shop/shop-theme";
 import { cn } from "@/lib/utils";
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -36,6 +37,96 @@ export function TechFieldError({ message }: { message?: string }) {
  * + restrained horizon cold-cyan/emerald atmospheric glow.
  */
 export function TechBackdrop() {
+  const { theme } = useShopTheme();
+
+  if (theme === "porcelain") {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#f5f7fa]"
+      >
+        <div
+          className="absolute -top-36 left-1/2 -translate-x-1/2 h-[440px] w-[1120px] rounded-full opacity-90 blur-3xl"
+          style={{
+            background:
+              "radial-gradient(ellipse 62% 55% at 50% 35%, rgba(56, 189, 248, 0.16), rgba(16, 185, 129, 0.09) 48%, rgba(99, 102, 241, 0.07) 75%, transparent 100%)",
+          }}
+        />
+        <div
+          className="absolute inset-0 opacity-[0.55]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, rgba(15,23,42,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(15,23,42,0.04) 1px, transparent 1px)",
+            backgroundSize: "48px 48px",
+            maskImage:
+              "radial-gradient(ellipse 85% 65% at 50% 0%, #000 30%, rgba(0,0,0,0.2) 70%, transparent 100%)",
+            WebkitMaskImage:
+              "radial-gradient(ellipse 85% 65% at 50% 0%, #000 30%, rgba(0,0,0,0.2) 70%, transparent 100%)",
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (theme === "linen") {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#f6f2ea]"
+      >
+        <div
+          className="absolute -top-32 left-1/2 -translate-x-1/2 h-[440px] w-[1100px] rounded-full opacity-90 blur-3xl"
+          style={{
+            background:
+              "radial-gradient(ellipse 60% 55% at 50% 30%, rgba(217, 119, 6, 0.14), rgba(234, 88, 12, 0.07) 48%, rgba(16, 185, 129, 0.04) 76%, transparent 100%)",
+          }}
+        />
+        <div
+          className="absolute inset-0 opacity-[0.45]"
+          style={{
+            backgroundImage:
+              "radial-gradient(rgba(120, 96, 72, 0.12) 1px, transparent 1px)",
+            backgroundSize: "24px 24px",
+            maskImage:
+              "radial-gradient(ellipse 85% 65% at 50% 0%, #000 25%, rgba(0,0,0,0.18) 70%, transparent 100%)",
+            WebkitMaskImage:
+              "radial-gradient(ellipse 85% 65% at 50% 0%, #000 25%, rgba(0,0,0,0.18) 70%, transparent 100%)",
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (theme === "aurora") {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#06091a]"
+      >
+        <div
+          className="absolute -top-32 left-1/2 -translate-x-1/2 h-[500px] w-[1240px] rounded-full opacity-95 blur-3xl"
+          style={{
+            background:
+              "radial-gradient(ellipse 58% 52% at 38% 32%, rgba(56, 189, 248, 0.24), transparent 65%), radial-gradient(ellipse 52% 48% at 68% 28%, rgba(139, 92, 246, 0.24), transparent 65%)",
+          }}
+        />
+        <div
+          className="absolute inset-0 opacity-[0.45]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, rgba(148,163,184,0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.06) 1px, transparent 1px)",
+            backgroundSize: "48px 48px",
+            maskImage:
+              "radial-gradient(ellipse 85% 65% at 50% 0%, #000 35%, rgba(0,0,0,0.22) 72%, transparent 100%)",
+            WebkitMaskImage:
+              "radial-gradient(ellipse 85% 65% at 50% 0%, #000 35%, rgba(0,0,0,0.22) 72%, transparent 100%)",
+          }}
+        />
+        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/50 to-transparent" />
+      </div>
+    );
+  }
+
   return (
     <div
       aria-hidden="true"
@@ -96,6 +187,7 @@ export function SpotlightCard({
   onClick?: () => void;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
+  const { theme, isLight } = useShopTheme();
   const rgb = SPOTLIGHT_ACCENT_RGB[accent] || SPOTLIGHT_ACCENT_RGB.neutral;
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -113,6 +205,24 @@ export function SpotlightCard({
     el.style.setProperty("--spot-o", "0");
   };
 
+  const outerSurface =
+    theme === "porcelain"
+      ? "bg-slate-900/[0.08] hover:bg-slate-900/[0.14] shadow-[0_8px_30px_-16px_rgba(15,23,42,0.16)]"
+      : theme === "linen"
+        ? "bg-stone-900/[0.09] hover:bg-stone-900/[0.15] shadow-[0_8px_30px_-16px_rgba(68,51,34,0.14)]"
+        : theme === "aurora"
+          ? "bg-indigo-300/[0.14] hover:bg-sky-300/[0.22]"
+          : "bg-white/[0.08] hover:bg-white/[0.12]";
+
+  const innerSurface =
+    theme === "porcelain"
+      ? "bg-white"
+      : theme === "linen"
+        ? "bg-[#fffdf9]"
+        : theme === "aurora"
+          ? "bg-[#0c1229]/95 backdrop-blur-md"
+          : "bg-[#0a0c11]/95 backdrop-blur-md";
+
   return (
     <div
       ref={ref}
@@ -128,8 +238,8 @@ export function SpotlightCard({
         } as React.CSSProperties
       }
       className={cn(
-        "group relative rounded-[20px] p-[1px] bg-white/[0.08] transition-all duration-300",
-        "hover:bg-white/[0.12]",
+        "group relative rounded-[20px] p-[1px] transition-all duration-300",
+        outerSurface,
         className
       )}
     >
@@ -139,23 +249,27 @@ export function SpotlightCard({
         className="pointer-events-none absolute inset-0 rounded-[20px] transition-opacity duration-300"
         style={{
           opacity: "var(--spot-o)",
-          background:
-            "radial-gradient(280px circle at var(--mx) var(--my), rgba(var(--spot-rgb), 0.75), transparent 68%)",
+          background: isLight
+            ? "radial-gradient(280px circle at var(--mx) var(--my), rgba(var(--spot-rgb), 0.55), transparent 68%)"
+            : "radial-gradient(280px circle at var(--mx) var(--my), rgba(var(--spot-rgb), 0.75), transparent 68%)",
         }}
       />
 
-      {/* Inner dark obsidian surface */}
+      {/* Inner surface */}
       <div
         className={cn(
-          "relative h-full w-full overflow-hidden rounded-[19px] bg-[#0a0c11]/95 backdrop-blur-md",
+          "relative h-full w-full overflow-hidden rounded-[19px]",
+          innerSurface,
           innerClassName
         )}
       >
         {/* Top subtle glass bevel */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.14] to-transparent"
-        />
+        {!isLight && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.14] to-transparent"
+          />
+        )}
 
         {/* Dynamic inner surface specular spotlight */}
         <div
@@ -163,8 +277,9 @@ export function SpotlightCard({
           className="pointer-events-none absolute inset-0 transition-opacity duration-300"
           style={{
             opacity: "var(--spot-o)",
-            background:
-              "radial-gradient(360px circle at var(--mx) var(--my), rgba(var(--spot-rgb), 0.11), transparent 65%)",
+            background: isLight
+              ? "radial-gradient(360px circle at var(--mx) var(--my), rgba(var(--spot-rgb), 0.08), transparent 65%)"
+              : "radial-gradient(360px circle at var(--mx) var(--my), rgba(var(--spot-rgb), 0.11), transparent 65%)",
           }}
         />
 

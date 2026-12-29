@@ -268,7 +268,7 @@ export function ProductCardArt({
   };
 
   return (
-    <div style={{ perspective: "900px" }} className="w-full">
+    <div style={{ perspective: "900px" }} className="card-art-preserve w-full">
       <div
         ref={cardRef}
         onPointerMove={handlePointerMove}

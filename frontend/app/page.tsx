@@ -30,6 +30,7 @@ import {
   ProxyMark,
 } from "@/components/shop/product-card-art";
 import { SpotlightCard, TechBackdrop } from "@/components/shop/tech-primitives";
+import { ShopShell } from "@/components/shop/shop-theme";
 import { formatMoney } from "@/components/admin/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -294,7 +295,7 @@ export default function StorefrontPage() {
   const effectiveViewMode = search.trim() ? "flat" : viewMode;
 
   return (
-    <div className="dark obsidian-scope relative min-h-screen flex flex-col bg-[#050608] text-zinc-100 selection:bg-sky-400/25">
+    <ShopShell>
       <TechBackdrop />
       <StorefrontHeader search={search} onSearchChange={setSearch} showSearch />
 
@@ -793,6 +794,6 @@ export default function StorefrontPage() {
       </main>
 
       <StorefrontFooter />
-    </div>
+    </ShopShell>
   );
 }

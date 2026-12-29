@@ -215,3 +215,244 @@ html {
   border-color: rgba(255, 255, 255, 0.14) !important;
   transition: background-color 99999s ease-in-out 0s;
 }
+
+/* =========================================================================
+ * Multi-Theme Storefront System (Obsidian / Porcelain / Linen / Aurora)
+ * Scoped strictly to .shop-shell so /admin and .card-art-preserve stay intact.
+ * ========================================================================= */
+
+.shop-shell[data-shop-theme="obsidian"] {
+  background-color: #050608;
+  color: #f4f4f5;
+}
+
+.shop-shell[data-shop-theme="aurora"] {
+  background-color: #06091a;
+  color: #eef2ff;
+}
+
+/* Light themes: Porcelain (crisp Apple/Stripe white) & Linen (warm cream parchment) */
+.shop-shell[data-shop-theme="porcelain"] {
+  --shop-bg: #f5f7fa;
+  --shop-surface: #ffffff;
+  --shop-subtle: rgba(15, 23, 42, 0.04);
+  --shop-subtle-hover: rgba(15, 23, 42, 0.08);
+  --shop-border: rgba(15, 23, 42, 0.1);
+  --shop-border-soft: rgba(15, 23, 42, 0.07);
+  --shop-ink: #0f172a;
+  --shop-ink-2: #334155;
+  --shop-ink-3: #64748b;
+  --shop-cta-bg: #0f172a;
+  --shop-cta-hover: #1e293b;
+  --shop-cta-fg: #ffffff;
+  --shop-input-bg: #ffffff;
+  color-scheme: light;
+  background-color: var(--shop-bg);
+  color: var(--shop-ink);
+}
+
+.shop-shell[data-shop-theme="linen"] {
+  --shop-bg: #f6f2ea;
+  --shop-surface: #fffdf9;
+  --shop-subtle: rgba(68, 51, 34, 0.045);
+  --shop-subtle-hover: rgba(68, 51, 34, 0.09);
+  --shop-border: rgba(68, 51, 34, 0.12);
+  --shop-border-soft: rgba(68, 51, 34, 0.08);
+  --shop-ink: #1f1914;
+  --shop-ink-2: #463a2f;
+  --shop-ink-3: #75675a;
+  --shop-cta-bg: #261e17;
+  --shop-cta-hover: #3b2f24;
+  --shop-cta-fg: #fffaf3;
+  --shop-input-bg: #fffdf9;
+  color-scheme: light;
+  background-color: var(--shop-bg);
+  color: var(--shop-ink);
+}
+
+/* Exclude .card-art-preserve (metallic VIP cards) & .shop-theme-menu from light inversion */
+.shop-shell[data-shop-theme="porcelain"] :not(.card-art-preserve):not(.card-art-preserve *):not(.shop-theme-menu):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="linen"] :not(.card-art-preserve):not(.card-art-preserve *):not(.shop-theme-menu):not(.shop-theme-menu *) {
+  --tw-prose-body: var(--shop-ink-2);
+  --tw-prose-headings: var(--shop-ink);
+  --tw-prose-bold: var(--shop-ink);
+  --tw-prose-links: #0369a1;
+  --tw-prose-code: var(--shop-ink);
+  --tw-prose-bullets: var(--shop-ink-3);
+}
+
+/* Typography polarity for light themes */
+.shop-shell[data-shop-theme="porcelain"] .text-white:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="linen"] .text-white:not(.card-art-preserve *):not(.shop-theme-menu *) {
+  color: var(--shop-ink);
+}
+
+.shop-shell[data-shop-theme="porcelain"] .text-zinc-100:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="porcelain"] .text-zinc-200:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="linen"] .text-zinc-100:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="linen"] .text-zinc-200:not(.card-art-preserve *):not(.shop-theme-menu *) {
+  color: var(--shop-ink);
+}
+
+.shop-shell[data-shop-theme="porcelain"] .text-zinc-300:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="linen"] .text-zinc-300:not(.card-art-preserve *):not(.shop-theme-menu *) {
+  color: var(--shop-ink-2);
+}
+
+.shop-shell[data-shop-theme="porcelain"] .text-zinc-400:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="porcelain"] .text-zinc-500:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="linen"] .text-zinc-400:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="linen"] .text-zinc-500:not(.card-art-preserve *):not(.shop-theme-menu *) {
+  color: var(--shop-ink-3);
+}
+
+.shop-shell[data-shop-theme="porcelain"] .text-zinc-600:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .text-zinc-700:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-zinc-600:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-zinc-700:not(.card-art-preserve *) {
+  color: var(--shop-border);
+}
+
+/* Crisp dark accent ink on light surfaces */
+.shop-shell[data-shop-theme="porcelain"] .text-emerald-300:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .text-emerald-400:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .text-emerald-100:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-emerald-300:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-emerald-400:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-emerald-100:not(.card-art-preserve *) {
+  color: #047857;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .text-sky-300:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .text-sky-100:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-sky-300:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-sky-100:not(.card-art-preserve *) {
+  color: #0369a1;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .text-amber-300:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .text-amber-200:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .text-amber-100:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-amber-300:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-amber-200:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-amber-100:not(.card-art-preserve *) {
+  color: #b45309;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .text-violet-300:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .text-violet-100:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-violet-300:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-violet-100:not(.card-art-preserve *) {
+  color: #6d28d9;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .text-rose-200:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .text-rose-200:not(.card-art-preserve *) {
+  color: #be123c;
+}
+
+/* Hero gradient title becomes sharp ink on light themes */
+.shop-shell[data-shop-theme="porcelain"] .bg-clip-text.text-transparent,
+.shop-shell[data-shop-theme="linen"] .bg-clip-text.text-transparent {
+  background-image: none !important;
+  -webkit-text-fill-color: var(--shop-ink);
+  color: var(--shop-ink) !important;
+}
+
+/* Subtle glass panels, borders, dividers & inputs on light themes */
+.shop-shell[data-shop-theme="porcelain"] [class*="border-white/"]:not(.card-art-preserve *):not(.shop-theme-menu *),
+.shop-shell[data-shop-theme="linen"] [class*="border-white/"]:not(.card-art-preserve *):not(.shop-theme-menu *) {
+  border-color: var(--shop-border) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]),
+.shop-shell[data-shop-theme="linen"] [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--shop-border-soft) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-white/["]:not(.card-art-preserve *):not(.shop-theme-menu *):not(.shop-theme-trigger),
+.shop-shell[data-shop-theme="linen"] [class*="bg-white/["]:not(.card-art-preserve *):not(.shop-theme-menu *):not(.shop-theme-trigger) {
+  background-color: var(--shop-subtle);
+}
+
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-[#07090d]"],
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-[#0d0c0b]"],
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-[#13110f]"],
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-[#161311]"],
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-[#171412]"],
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-[#1a1714]"],
+.shop-shell[data-shop-theme="porcelain"] [class*="bg-[#1b1815]"],
+.shop-shell[data-shop-theme="linen"] [class*="bg-[#07090d]"],
+.shop-shell[data-shop-theme="linen"] [class*="bg-[#0d0c0b]"],
+.shop-shell[data-shop-theme="linen"] [class*="bg-[#13110f]"],
+.shop-shell[data-shop-theme="linen"] [class*="bg-[#161311]"],
+.shop-shell[data-shop-theme="linen"] [class*="bg-[#171412]"],
+.shop-shell[data-shop-theme="linen"] [class*="bg-[#1a1714]"],
+.shop-shell[data-shop-theme="linen"] [class*="bg-[#1b1815]"] {
+  background-color: var(--shop-input-bg) !important;
+  color: var(--shop-ink) !important;
+}
+
+/* Primary inverted buttons & active pills (bg-white text-[#050608]) -> crisp dark ink CTA on light themes */
+.shop-shell[data-shop-theme="porcelain"] .bg-white.text-\[\#050608\],
+.shop-shell[data-shop-theme="linen"] .bg-white.text-\[\#050608\] {
+  background-color: var(--shop-cta-bg) !important;
+  color: var(--shop-cta-fg) !important;
+  box-shadow: 0 6px 18px -8px rgba(15, 23, 42, 0.35) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .bg-white.text-\[\#050608\]:hover,
+.shop-shell[data-shop-theme="linen"] .bg-white.text-\[\#050608\]:hover {
+  background-color: var(--shop-cta-hover) !important;
+}
+
+/* Active brand filter pill & nav underline */
+.shop-shell[data-shop-theme="porcelain"] button.text-\[\#050608\],
+.shop-shell[data-shop-theme="linen"] button.text-\[\#050608\] {
+  color: var(--shop-cta-fg) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] span.bg-white,
+.shop-shell[data-shop-theme="linen"] span.bg-white {
+  background-color: var(--shop-cta-bg) !important;
+  box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.3) !important;
+}
+
+/* Hover states on light themes */
+.shop-shell[data-shop-theme="porcelain"] .hover\:text-white:hover:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .hover\:text-zinc-100:hover:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="porcelain"] .hover\:text-zinc-200:hover:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .hover\:text-white:hover:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .hover\:text-zinc-100:hover:not(.card-art-preserve *),
+.shop-shell[data-shop-theme="linen"] .hover\:text-zinc-200:hover:not(.card-art-preserve *) {
+  color: var(--shop-ink) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"] .hover\:bg-white\/\[0\.08\]:hover,
+.shop-shell[data-shop-theme="porcelain"] .hover\:bg-white\/\[0\.1\]:hover,
+.shop-shell[data-shop-theme="linen"] .hover\:bg-white\/\[0\.08\]:hover,
+.shop-shell[data-shop-theme="linen"] .hover\:bg-white\/\[0\.1\]:hover {
+  background-color: var(--shop-subtle-hover) !important;
+}
+
+/* Keep card-art shadow crisp on light canvas */
+.shop-shell[data-shop-theme="porcelain"] .card-art-preserve > div,
+.shop-shell[data-shop-theme="linen"] .card-art-preserve > div {
+  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.32);
+}
+
+/* Redeem page warm light adjustments */
+.shop-shell[data-shop-theme="porcelain"].redeem-shell,
+.shop-shell[data-shop-theme="linen"].redeem-shell {
+  background-color: var(--shop-bg) !important;
+  color: var(--shop-ink) !important;
+}
+
+.shop-shell[data-shop-theme="porcelain"].redeem-shell .text-\[\#fff8ef\],
+.shop-shell[data-shop-theme="porcelain"].redeem-shell .text-\[\#ffe4c2\],
+.shop-shell[data-shop-theme="porcelain"].redeem-shell .text-amber-50,
+.shop-shell[data-shop-theme="linen"].redeem-shell .text-\[\#fff8ef\],
+.shop-shell[data-shop-theme="linen"].redeem-shell .text-\[\#ffe4c2\],
+.shop-shell[data-shop-theme="linen"].redeem-shell .text-amber-50 {
+  color: var(--shop-ink) !important;
+}

@@ -30,6 +30,7 @@ import {
   TECH_INPUT_ERROR_CLASS,
   isValidEmail,
 } from "@/components/shop/tech-primitives";
+import { ShopShell } from "@/components/shop/shop-theme";
 import { StatusBadge, formatMoney } from "@/components/admin/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -182,7 +183,7 @@ function OrdersLookupContent() {
   }
 
   return (
-    <div className="dark obsidian-scope relative min-h-screen flex flex-col bg-[#050608] text-zinc-100 selection:bg-sky-400/25">
+    <ShopShell>
       <TechBackdrop />
       <StorefrontHeader />
 
@@ -596,7 +597,7 @@ function OrdersLookupContent() {
       </main>
 
       <StorefrontFooter />
-    </div>
+    </ShopShell>
   );
 }
 

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { ShopThemePicker, useShopTheme } from "@/components/shop/shop-theme";
 import { cn } from "@/lib/utils";
 
 interface StorefrontHeaderProps {
@@ -51,9 +52,19 @@ export function StorefrontHeader({
   showSearch = false,
 }: StorefrontHeaderProps) {
   const pathname = usePathname();
+  const { theme } = useShopTheme();
+
+  const headerClass =
+    theme === "porcelain"
+      ? "bg-white/85 border-slate-900/[0.08]"
+      : theme === "linen"
+        ? "bg-[#fbf8f2]/85 border-stone-900/[0.08]"
+        : theme === "aurora"
+          ? "bg-[#06091a]/80 border-indigo-300/[0.12]"
+          : "bg-[#050608]/80 border-white/[0.08]";
 
   return (
-    <header className="sticky top-0 z-40 h-14 bg-[#050608]/80 backdrop-blur-xl border-b border-white/[0.08]">
+    <header className={cn("sticky top-0 z-40 h-14 backdrop-blur-xl border-b transition-colors", headerClass)}>
       {/* Mobile uses flex justify-between; desktop (md+) uses fixed 3-column grid for pixel-locked nav */}
       <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-3">
         {/* Left: Brand Logo */}
@@ -136,6 +147,8 @@ export function StorefrontHeader({
             订单
           </Link>
 
+          <ShopThemePicker />
+
           <Button
             asChild
             variant="ghost"
@@ -208,14 +221,24 @@ export function StorefrontGuaranteeStrip({ className }: { className?: string }) 
 }
 
 export function StorefrontFooter() {
+  const { theme } = useShopTheme();
+  const footerClass =
+    theme === "porcelain"
+      ? "border-slate-900/[0.08] bg-white/80"
+      : theme === "linen"
+        ? "border-stone-900/[0.08] bg-[#fbf8f2]/80"
+        : theme === "aurora"
+          ? "border-indigo-300/[0.1] bg-[#06091a]/80"
+          : "border-white/[0.07] bg-[#050608]/80";
+
   return (
-    <footer className="relative z-10 border-t border-white/[0.07] bg-[#050608]/80 backdrop-blur-md py-6">
+    <footer className={cn("relative z-10 border-t backdrop-blur-md py-6 transition-colors", footerClass)}>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
         <div className="flex items-center gap-2.5">
           <BrandLogo className="size-5 rounded-[5px]" />
           <span className="text-zinc-400">© {new Date().getFullYear()} 瓜皮发卡</span>
           <span className="text-zinc-700">·</span>
-          <span className="font-mono text-[11px] text-zinc-500">ORBITCARD V1 ISSUING</span>
+          <span className="text-[11px] text-zinc-500">24h 自动发卡 · 即时交付</span>
         </div>
         <div className="flex items-center gap-5">
           <Link href="/" className="hover:text-zinc-200 transition-colors">
