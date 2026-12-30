@@ -507,8 +507,8 @@ func (h *ZovoHandler) fetchLiveFXSummary(ctx context.Context) (float64, string, 
 		}
 	}
 
-	// 2. Fetch ZovoCard reference rates for CNY, JPY, PHP, EUR, GBP, CLP, EGP
-	if raw, err := h.zovo.GetFXRates(ctx, "CNY,JPY,PHP,EUR,GBP,CLP,EGP"); err == nil && len(raw) > 0 {
+	// 2. Fetch ZovoCard reference rates for CNY, JPY, PHP, TRY, EUR, GBP, CLP, EGP, NGN
+	if raw, err := h.zovo.GetFXRates(ctx, "CNY,JPY,PHP,TRY,EUR,GBP,CLP,EGP,NGN"); err == nil && len(raw) > 0 {
 		var ref struct {
 			Source    string `json:"source"`
 			FetchedAt string `json:"fetched_at"`

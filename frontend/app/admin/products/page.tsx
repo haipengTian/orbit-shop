@@ -75,6 +75,29 @@ interface ZovoDirectRegistryItem {
   service_fee_usd_minor?: number;
 }
 
+interface ZovoPaymentRegionItem {
+  country?: string;
+  code?: string;
+  currency?: string;
+  gemini_plans?: Record<
+    string,
+    { currency: string; amount_micros: number; usd_approx_minor: number }
+  >;
+}
+
+interface ZovoCatalogProductData {
+  registry?: ZovoDirectRegistryItem[];
+  payment_regions?: ZovoPaymentRegionItem[];
+}
+
+interface ZovoCardProductOption {
+  product_code: string;
+  open_fee: number;
+  recharge_fee: number;
+  min_amount?: number;
+  google_chatgpt_blocked?: boolean;
+}
+
 function normalizeOrbitToPricingKey(planType?: string): string {
   const s = (planType || "").toLowerCase().trim();
   if (s === "gpt-plus" || s === "plus" || s === "plus_auto") return "plus";
@@ -190,8 +213,9 @@ export default function AdminProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [orbitPlans, setOrbitPlans] = useState<OrbitPlan[]>([]);
   const [orbitCardProducts, setOrbitCardProducts] = useState<OrbitCardProductOption[]>([]);
+  const [zovoCardProducts, setZovoCardProducts] = useState<ZovoCardProductOption[]>([]);
   const [regionalPrices, setRegionalPrices] = useState<RegionalGPTPrice[]>([]);
-  const [zovoGPTRegistry, setZovoGPTRegistry] = useState<ZovoDirectRegistryItem[]>([]);
+  const [zovoCatalogMap, setZovoCatalogMap] = useState<Record<string, ZovoCatalogProductData>>({});
   const [fxRates, setFxRates] = useState<Record<string, number>>({});
   const [orbitOpenFeeUSD, setOrbitOpenFeeUSD] = useState("2.00");
   const [orbitRechargeFeePct, setOrbitRechargeFeePct] = useState("0");
@@ -217,21 +241,23 @@ export default function AdminProductsPage() {
   }, []);
 
   const loadCostContext = useCallback(async (overwriteRate = false) => {
-    const [planRes, cardProdRes, fxRes, catRes] = await Promise.allSettled([
+    const [planRes, cardProdRes, fxRes, catRes, zovoCardRes] = await Promise.allSettled([
       apiRequest<{ plans?: OrbitPlan[] }>("/api/v1/admin/orbit/subscription-plans?service_code=all"),
       apiRequest<{ list?: OrbitCardProductOption[] }>("/api/v1/admin/orbit/products"),
       apiRequest<{ pricing?: { prices?: RegionalGPTPrice[] } }>("/api/v1/admin/zovo/pricing-fx"),
       apiRequest<{
         usd_cny?: { rate?: number; source?: string };
         fx_rates?: Record<string, number>;
-        products?: { product: string; available: boolean; data?: { registry?: ZovoDirectRegistryItem[] } }[];
+        products?: { product: string; available: boolean; data?: ZovoCatalogProductData }[];
       }>("/api/v1/admin/zovo/direct/catalog"),
+      apiRequest<ZovoCardProductOption[]>("/api/v1/admin/zovo/products"),
     ]);
 
     let loadedPlans: OrbitPlan[] = [];
     let loadedCardProds: OrbitCardProductOption[] = [];
+    let loadedZovoCardProds: ZovoCardProductOption[] = [];
     let loadedPrices: RegionalGPTPrice[] = [];
-    let loadedRegistry: ZovoDirectRegistryItem[] = [];
+    const loadedCatalogMap: Record<string, ZovoCatalogProductData> = {};
     let loadedFxRates: Record<string, number> = {};
     let liveRate = 0;
 
@@ -246,6 +272,10 @@ export default function AdminProductsPage() {
       if (withFee?.open_card_fee) {
         setOrbitOpenFeeUSD(Number(withFee.open_card_fee).toFixed(2));
       }
+    }
+    if (zovoCardRes.status === "fulfilled" && Array.isArray(zovoCardRes.value)) {
+      loadedZovoCardProds = zovoCardRes.value;
+      setZovoCardProducts(loadedZovoCardProds);
     }
     if (fxRes.status === "fulfilled" && fxRes.value.pricing?.prices?.length) {
       loadedPrices = fxRes.value.pricing.prices;
@@ -263,14 +293,23 @@ export default function AdminProductsPage() {
         loadedFxRates = catRes.value.fx_rates;
         setFxRates(loadedFxRates);
       }
-      const gptEntry = catRes.value.products?.find((x) => x.product === "gpt" && x.available);
-      if (gptEntry?.data?.registry?.length) {
-        loadedRegistry = gptEntry.data.registry;
-        setZovoGPTRegistry(loadedRegistry);
+      for (const entry of catRes.value.products || []) {
+        if (entry.available && entry.data) {
+          loadedCatalogMap[entry.product.toLowerCase()] = entry.data;
+        }
       }
+      setZovoCatalogMap(loadedCatalogMap);
     }
 
-    return { loadedPlans, loadedCardProds, loadedPrices, loadedRegistry, loadedFxRates, liveRate };
+    return {
+      loadedPlans,
+      loadedCardProds,
+      loadedZovoCardProds,
+      loadedPrices,
+      loadedCatalogMap,
+      loadedFxRates,
+      liveRate,
+    };
   }, []);
 
   useEffect(() => {
@@ -284,29 +323,100 @@ export default function AdminProductsPage() {
     cardProdsData: OrbitCardProductOption[],
     pricesData: RegionalGPTPrice[],
     rateCNY: number,
-    registryData: ZovoDirectRegistryItem[] = zovoGPTRegistry,
-    fxMap: Record<string, number> = fxRates
+    catalogMap: Record<string, ZovoCatalogProductData> = zovoCatalogMap,
+    fxMap: Record<string, number> = fxRates,
+    zovoCardsData: ZovoCardProductOption[] = zovoCardProducts
   ): { costCNY: string; breakdown: string } | null {
-    const planKey = normalizeOrbitToPricingKey(p.plan_type);
-    const region = (p.payment_region || "PH").toUpperCase();
+    const rawService = (p.service_code || "chatgpt").toLowerCase().trim();
+    const serviceKey = rawService === "chatgpt" || rawService === "" ? "gpt" : rawService;
+    const isGPT = serviceKey === "gpt";
+    const isZovoOnly = p.upstream_provider === "zovocard";
+    const rawPlanKey = (p.plan_type || "").toLowerCase().trim();
+    const planKey = isGPT ? normalizeOrbitToPricingKey(p.plan_type) : rawPlanKey;
+    const region = (p.payment_region || "").toUpperCase().trim();
+    const wantPinned = region !== "" && region !== "AUTO" && p.upstream_provider !== "auto";
     const maxUses = Math.max(1, Number(p.card_max_usage || 3));
-    const rechargeRate = Math.max(0, Number(orbitRechargeFeePct) || 0) / 100;
 
-    // 1. Determine base plan USD price — ALWAYS prefer live global lowest-region pricing first!
-    let planUSD = 0;
-    let usedRegionLabel = "";
+    // 1. Pick accurate card open fee & recharge fee for this product's actual upstream channel
     let openFeeUSD = Math.max(0, Number(orbitOpenFeeUSD) || 0);
+    let rechargeRate = Math.max(0, Number(orbitRechargeFeePct) || 0) / 100;
 
-    const matchedCard =
+    const matchedOrbitCard =
       cardProdsData.find((c) => p.orbit_product_code && c.product_code === p.orbit_product_code) ||
       cardProdsData[0];
-    if (matchedCard?.open_card_fee && Number(matchedCard.open_card_fee) > 0) {
-      openFeeUSD = Number(matchedCard.open_card_fee);
+
+    if (isZovoOnly) {
+      const pinnedZovo = (p.zovo_product_code || p.orbit_product_code || "").trim();
+      let matchedZovoCard = pinnedZovo
+        ? zovoCardsData.find((c) => c.product_code.toLowerCase() === pinnedZovo.toLowerCase())
+        : undefined;
+      if (!matchedZovoCard && zovoCardsData.length > 0) {
+        const allowed = zovoCardsData.filter((c) => !c.google_chatgpt_blocked);
+        const pool = allowed.length > 0 ? allowed : zovoCardsData;
+        matchedZovoCard = [...pool].sort((a, b) => (a.open_fee || 0) - (b.open_fee || 0))[0];
+      }
+      if (matchedZovoCard) {
+        openFeeUSD = Math.max(0, Number(matchedZovoCard.open_fee ?? 1.5));
+        rechargeRate = Math.max(0, Number(matchedZovoCard.recharge_fee ?? 0));
+      } else {
+        openFeeUSD = 1.5;
+        rechargeRate = 0;
+      }
+    } else if (matchedOrbitCard?.open_card_fee && Number(matchedOrbitCard.open_card_fee) > 0) {
+      openFeeUSD = Number(matchedOrbitCard.open_card_fee);
     }
 
-    // Check live global GPT pricing table first (fixes GPT 5x / Plus using US $100 or stale region instead of lowest region!)
-    if (pricesData.length > 0) {
-      const wantPinned = region !== "" && region !== "AUTO" && p.upstream_provider !== "auto";
+    // 2. Determine base plan USD price from live upstream feeds
+    let planUSD = 0;
+    let usedRegionLabel = "";
+    let matchedRegistryFee: number | null = null;
+
+    const catData = catalogMap[serviceKey];
+    const regItem = catData?.registry?.find(
+      (r) => r.key.toLowerCase() === planKey || r.key.toLowerCase() === rawPlanKey
+    );
+    if (regItem && typeof regItem.service_fee_usd_minor === "number") {
+      matchedRegistryFee = regItem.service_fee_usd_minor / 100;
+    }
+
+    // 2a. Gemini live multi-region pricing (TR / EG / JP / US from ZovoCard payment_regions[].gemini_plans)
+    if (serviceKey === "gemini" && catData?.payment_regions?.length) {
+      const gemCandidates: { cc: string; cur: string; usd: number; localText: string }[] = [];
+      for (const reg of catData.payment_regions) {
+        const gp = reg.gemini_plans?.[rawPlanKey] || reg.gemini_plans?.[p.plan_type || ""];
+        if (!gp) continue;
+        const cc = (reg.country || reg.code || "").toUpperCase();
+        const cur = (gp.currency || reg.currency || "USD").toUpperCase();
+        const localAmt = gp.amount_micros > 0 ? gp.amount_micros / 1_000_000 : 0;
+        let usd = 0;
+        if (cur === "USD" && localAmt > 0) {
+          usd = localAmt;
+        } else if (gp.usd_approx_minor > 0) {
+          usd = gp.usd_approx_minor / 100;
+        } else if (localAmt > 0 && fxMap[cur] > 0) {
+          usd = localAmt / fxMap[cur];
+        }
+        if (cc && usd > 0) {
+          const localText =
+            cur === "JPY" ? `JPY ${Math.round(localAmt)}` : `${cur} ${localAmt > 0 ? localAmt.toFixed(2) : usd.toFixed(2)}`;
+          gemCandidates.push({ cc, cur, usd, localText });
+        }
+      }
+      gemCandidates.sort((a, b) => a.usd - b.usd);
+      if (gemCandidates.length > 0) {
+        const cheapest = gemCandidates[0];
+        const pinnedRow = wantPinned ? gemCandidates.find((r) => r.cc === region) : undefined;
+        const chosen = wantPinned && pinnedRow ? pinnedRow : cheapest;
+        planUSD = chosen.usd;
+        usedRegionLabel =
+          wantPinned && pinnedRow && cheapest.cc !== pinnedRow.cc
+            ? `${pinnedRow.cc} ${pinnedRow.localText}（当前最低区 ${cheapest.cc} $${cheapest.usd.toFixed(2)}，建议改 AUTO）`
+            : `最低区 ${chosen.cc} · ${chosen.localText}`;
+      }
+    }
+
+    // 2b. ChatGPT live global pricing table (/pricing/gpt for go / plus / pro_5x / pro_20x / pro_50x)
+    if (planUSD <= 0 && isGPT && pricesData.length > 0) {
       const candidates = pricesData
         .filter((r) => r.plan === planKey && (r.card_price?.usd_amount ?? r.usd_amount ?? 0) > 0)
         .sort(
@@ -319,43 +429,35 @@ export default function AdminProductsPage() {
         const pinnedRow = wantPinned
           ? candidates.find((r) => r.country_code.toUpperCase() === region)
           : undefined;
-        // Use global lowest unless admin explicitly pinned a specific region on a single-upstream SKU
-        const picked = pinnedRow && !wantPinned ? cheapest : pinnedRow || cheapest;
-        // Actually: even if pinned to PH, warn/pick lowest if cheapest is significantly lower?
-        // Wait: respect explicit non-AUTO pin for single-upstream, OR always show true lowest region when AUTO/auto:
         const chosen = wantPinned && pinnedRow ? pinnedRow : cheapest;
         planUSD = chosen.card_price?.usd_amount ?? chosen.usd_amount ?? 0;
         usedRegionLabel =
           wantPinned && pinnedRow && cheapest.country_code !== pinnedRow.country_code
             ? `${pinnedRow.country_code}（当前最低区为 ${cheapest.country_code} $${(cheapest.card_price?.usd_amount ?? cheapest.usd_amount ?? 0).toFixed(2)}，建议改为 AUTO）`
             : `最低区 ${chosen.country_code}`;
-        void picked;
       }
     }
 
-    // Fallback to live ZovoCard direct registry + live FX rate (covers Codex credits credit250..credit25000)
-    if (planUSD <= 0 && registryData.length > 0) {
-      const regItem = registryData.find((r) => r.key.toLowerCase() === planKey);
-      if (regItem && Number(regItem.checkout_amount_minor || 0) > 0) {
-        const cur = (regItem.checkout_currency || "PHP").toUpperCase();
-        const zeroDec = ["JPY", "CLP", "KRW", "VND", "IDR"].includes(cur);
-        const major = Number(regItem.checkout_amount_minor) / (zeroDec ? 1 : 100);
-        if (cur === "USD") {
-          planUSD = major;
-          usedRegionLabel = "实时直充报价 USD";
-        } else {
-          const perUSD = fxMap[cur] || 0;
-          if (perUSD > 0) {
-            planUSD = (major / perUSD) * 1.015;
-            usedRegionLabel = `实时换算 ${cur} ${major.toFixed(0)} (含1.5%卡汇差)`;
-          }
+    // 2c. Live ZovoCard direct registry pricing + live FX (covers Codex credits + Claude / Grok / Hermes / opencode / X / Devin)
+    if (planUSD <= 0 && regItem && Number(regItem.checkout_amount_minor || 0) > 0) {
+      const cur = (regItem.checkout_currency || "USD").toUpperCase();
+      const zeroDec = ["JPY", "CLP", "KRW", "VND", "IDR"].includes(cur);
+      const major = Number(regItem.checkout_amount_minor) / (zeroDec ? 1 : 100);
+      if (cur === "USD") {
+        planUSD = major;
+        usedRegionLabel = "实时直充价 USD";
+      } else {
+        const perUSD = fxMap[cur] || 0;
+        if (perUSD > 0) {
+          planUSD = (major / perUSD) * 1.015;
+          usedRegionLabel = `实时换算 ${cur} ${major.toFixed(0)} (含1.5%卡汇差)`;
         }
       }
     }
 
-    // Fallback to Orbitcard card product's gpt_plan_prices if regional feed didn't contain this plan
-    if (planUSD <= 0 && matchedCard?.gpt_plan_prices?.length) {
-      const gp = matchedCard.gpt_plan_prices.find((g) => {
+    // 2d. Fallback to Orbitcard card product's gpt_plan_prices if regional feed didn't contain this plan
+    if (planUSD <= 0 && isGPT && matchedOrbitCard?.gpt_plan_prices?.length) {
+      const gp = matchedOrbitCard.gpt_plan_prices.find((g) => {
         const gid = normalizeOrbitToPricingKey(g.id);
         const gname = (g.name || "").toLowerCase();
         return (
@@ -372,20 +474,29 @@ export default function AdminProductsPage() {
       }
     }
 
-    // Final fallback to required_card_balance if configured
+    // 2e. Final fallback to required_card_balance if configured
     if (planUSD <= 0 && Number(p.required_card_balance || 0) > 0) {
       planUSD = Number(p.required_card_balance);
       usedRegionLabel = "配置余额";
     }
     if (planUSD <= 0) return null;
 
-    // 2. Service fee from Orbitcard subscription-plans (fallback 0.15)
-    const matchedPlan = plansData.find(
-      (pl) => pl.type === p.plan_type || normalizeOrbitToPricingKey(pl.type) === planKey
-    );
-    const serviceFeeUSD = matchedPlan ? Number(matchedPlan.service_fee || 0) : 0.15;
+    // 3. Service fee: prefer ZovoCard registry fee for ZovoCard SKUs, Orbitcard plan fee for Orbitcard SKUs (fallback 0.15)
+    let serviceFeeUSD = 0.15;
+    if (isZovoOnly && matchedRegistryFee !== null) {
+      serviceFeeUSD = matchedRegistryFee;
+    } else {
+      const matchedPlan = plansData.find(
+        (pl) => pl.type === p.plan_type || (isGPT && normalizeOrbitToPricingKey(pl.type) === planKey)
+      );
+      if (matchedPlan) {
+        serviceFeeUSD = Number(matchedPlan.service_fee || 0);
+      } else if (matchedRegistryFee !== null) {
+        serviceFeeUSD = matchedRegistryFee;
+      }
+    }
 
-    // 3. Exact formula: planUSD + (openFee / maxUses) + planUSD * rechargeRate + serviceFee
+    // 4. Exact formula: planUSD + (openFee / maxUses) + planUSD * rechargeRate + serviceFee
     const amortizedOpen = openFeeUSD / maxUses;
     const rechargeFee = planUSD * rechargeRate;
     const totalUSD = planUSD + amortizedOpen + rechargeFee + serviceFeeUSD;
@@ -428,13 +539,9 @@ export default function AdminProductsPage() {
     try {
       const ctx = await loadCostContext(false);
       const effectiveRate = Math.max(1, Number(usdCnyRate) || ctx.liveRate || 7.2);
-      const targets = products.filter(
-        (p) =>
-          ((p.upstream_provider || "orbitcard") === "orbitcard" || p.upstream_provider === "auto") &&
-          p.fulfillment_type !== "proxy_ip"
-      );
+      const targets = products.filter((p) => p.fulfillment_type !== "proxy_ip");
       if (targets.length === 0) {
-        toast.info("当前没有 Orbitcard 商品需要核算");
+        toast.info("当前没有订阅商品需要核算");
         return;
       }
       let updated = 0;
@@ -445,8 +552,9 @@ export default function AdminProductsPage() {
           ctx.loadedCardProds,
           ctx.loadedPrices,
           effectiveRate,
-          ctx.loadedRegistry,
-          ctx.loadedFxRates
+          ctx.loadedCatalogMap,
+          ctx.loadedFxRates,
+          ctx.loadedZovoCardProds
         );
         if (!est) continue;
         await apiRequest(`/api/v1/admin/products/${p.id}`, {
@@ -455,10 +563,10 @@ export default function AdminProductsPage() {
         });
         updated++;
       }
-      toast.success(`已为 ${updated} 个 Orbitcard 商品自动核算并写入成本价与盈利`);
+      toast.success(`已为 ${updated} 个订阅商品按最新双上游实时最低区核算并写入成本价`);
       loadProducts();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "自动核算 Orbitcard 成本失败");
+      toast.error(err instanceof Error ? err.message : "自动核算商品成本失败");
     } finally {
       setCalculatingAll(false);
     }
@@ -612,7 +720,7 @@ export default function AdminProductsPage() {
           disabled={calculatingAll}
         >
           <Calculator className={`size-3.5 mr-1.5 ${calculatingAll ? "animate-spin" : ""}`} />
-          {calculatingAll ? "核算中..." : "一键核算 Orbit 成本"}
+          {calculatingAll ? "核算中..." : "一键核算全部成本"}
         </Button>
       </div>
 

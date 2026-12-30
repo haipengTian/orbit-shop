@@ -1135,3 +1135,43 @@ func TestCodexCreditsDualChannelMappingAndLivePricing(t *testing.T) {
 		t.Fatalf("expected routed orbit required_card_balance raised above $18.00, got %q", routedOrbit.RequiredCardBalance)
 	}
 }
+
+func TestGeminiAutoLowestRegionResolution(t *testing.T) {
+	mockZovo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/gpt-direct/plans" && r.URL.Query().Get("product") == "gemini" {
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"payment_regions":[
+				{"country":"US","currency":"USD","gemini_plans":{"ai_pro_monthly":{"currency":"USD","amount_micros":19990000,"usd_approx_minor":1999}}},
+				{"country":"JP","currency":"JPY","gemini_plans":{"ai_pro_monthly":{"currency":"JPY","amount_micros":2900000000,"usd_approx_minor":1847}}},
+				{"country":"TR","currency":"TRY","gemini_plans":{"ai_pro_monthly":{"currency":"TRY","amount_micros":869990000,"usd_approx_minor":1689}}},
+				{"country":"EG","currency":"EGP","gemini_plans":{"ai_pro_monthly":{"currency":"EGP","amount_micros":939990000,"usd_approx_minor":1747}}}
+			]}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer mockZovo.Close()
+
+	cfg := &config.Config{
+		AppEnv:            "development",
+		DBDriver:          "sqlite",
+		DBDSN:             ":memory:",
+		MasterKey:         "test-master-key-1234567890",
+		AdminInitUsername: "admin",
+		AdminInitPassword: "Admin@123456",
+	}
+	db, err := model.InitDB(cfg)
+	if err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	zovoClient := zovocard.NewClient(zovocard.StoredConfig{
+		Enabled: true, ActiveEnv: "sandbox", SandboxAPIKey: "sk_sbx",
+	})
+	zovoClient.SetOverrideBaseURL(mockZovo.URL)
+	redeemSvc := NewRedeemService(db, cfg, nil, zovoClient)
+
+	cc, cur, usd := redeemSvc.resolveLiveLowestRegionForZovoGemini(context.Background(), "ai_pro_monthly")
+	if cc != "TR" || cur != "TRY" || usd != 16.89 {
+		t.Fatalf("expected Gemini lowest region TR/TRY/$16.89, got cc=%q cur=%q usd=%.2f", cc, cur, usd)
+	}
+}

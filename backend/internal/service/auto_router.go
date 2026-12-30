@@ -1073,6 +1073,69 @@ func (s *RedeemService) resolveLiveLowestRegionForZovoGPT(ctx context.Context, p
 	return cc, cur, usd
 }
 
+// resolveLiveLowestRegionForZovoGemini picks the cheapest live Gemini region (e.g. TR vs EG vs JP vs US)
+// from ZovoCard's /gpt-direct/plans?product=gemini payment_regions[].gemini_plans snapshot.
+func (s *RedeemService) resolveLiveLowestRegionForZovoGemini(ctx context.Context, planType string) (string, string, float64) {
+	if s.zovo == nil || !s.zovo.IsConfigured() {
+		return "", "", 0
+	}
+	planKey := strings.TrimSpace(planType)
+	if planKey == "" {
+		return "", "", 0
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	directRaw, err := s.zovo.GetDirectPlans(lookupCtx, "gemini")
+	if err != nil || len(directRaw) == 0 {
+		return "", "", 0
+	}
+	var dp struct {
+		PaymentRegions []struct {
+			Country     string `json:"country"`
+			Code        string `json:"code"`
+			Currency    string `json:"currency"`
+			GeminiPlans map[string]struct {
+				Currency       string `json:"currency"`
+				AmountMicros   int64  `json:"amount_micros"`
+				USDApproxMinor int64  `json:"usd_approx_minor"`
+			} `json:"gemini_plans"`
+		} `json:"payment_regions"`
+	}
+	if json.Unmarshal(directRaw, &dp) != nil {
+		return "", "", 0
+	}
+
+	bestCountry := ""
+	bestCurrency := ""
+	bestUSD := 0.0
+	for _, reg := range dp.PaymentRegions {
+		gp, ok := reg.GeminiPlans[planKey]
+		if !ok {
+			continue
+		}
+		cc := strings.ToUpper(firstNonEmpty(reg.Country, reg.Code))
+		cur := strings.ToUpper(firstNonEmpty(gp.Currency, reg.Currency, "USD"))
+		localAmt := float64(gp.AmountMicros) / 1_000_000.0
+
+		usd := 0.0
+		if cur == "USD" && localAmt > 0 {
+			usd = localAmt
+		} else if gp.USDApproxMinor > 0 {
+			usd = float64(gp.USDApproxMinor) / 100.0
+		} else if localAmt > 0 {
+			if units := fetchLiveUnitsPerUSD(lookupCtx, s.zovo, cur); units > 0 {
+				usd = localAmt / units
+			}
+		}
+		if cc != "" && usd > 0 && (bestUSD == 0 || usd < bestUSD) {
+			bestUSD = round2(usd)
+			bestCountry = cc
+			bestCurrency = cur
+		}
+	}
+	return bestCountry, bestCurrency, bestUSD
+}
+
 // resolveLiveLowestRegionForOrbitGPT picks the cheapest supported Orbitcard GPT payment region in real time.
 // If global pricing has no entry for this plan (e.g. gpt-credits-500), falls back to Orbitcard's own default region
 // and estimates live USD cost from ZovoCard's direct plans registry + FX when configured.

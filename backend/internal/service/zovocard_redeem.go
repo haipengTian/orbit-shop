@@ -192,6 +192,19 @@ func (s *RedeemService) submitZovoRedemptionWithFailover(ctx context.Context, pr
 				product = &cloned
 			}
 		}
+	} else if zovoProd == "gemini" && (strings.TrimSpace(product.PaymentRegion) == "" || strings.EqualFold(strings.TrimSpace(product.PaymentRegion), "AUTO")) {
+		if lowCC, _, lowUSD := s.resolveLiveLowestRegionForZovoGemini(ctx, product.PlanType); lowCC != "" {
+			payCountry = lowCC
+			payCurrency = "USD" // ZovoCard Gemini orders always settle funding in USD while billing locally in payCountry
+			cloned := *product
+			cloned.PaymentRegion = payCountry
+			cloned.PaymentCurrency = payCurrency
+			if lowUSD > 0 {
+				// Use live lowest region USD + $0.80 FX safety margin
+				cloned.RequiredCardBalance = fmt.Sprintf("%.2f", lowUSD+0.8)
+			}
+			product = &cloned
+		}
 	}
 	cred := zovocard.DirectCredential{
 		Mode:    "session",
