@@ -256,15 +256,20 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 	}
 
 	// If product uses Orbitcard directly with payment_region = "" or "AUTO", pick Orbitcard's live lowest supported region
-	if isGPTServiceCode(product.ServiceCode) && (strings.TrimSpace(product.PaymentRegion) == "" || strings.EqualFold(strings.TrimSpace(product.PaymentRegion), "AUTO")) {
+	// (or Orbitcard's default region for non-pricing plans like gpt-credits-500). NEVER pass literal "AUTO" upstream!
+	if strings.EqualFold(strings.TrimSpace(product.PaymentRegion), "AUTO") {
+		product.PaymentRegion = ""
+		order.PaymentRegion = ""
+	}
+	if isGPTServiceCode(product.ServiceCode) && strings.TrimSpace(product.PaymentRegion) == "" {
 		if lowCC, lowUSD := s.resolveLiveLowestRegionForOrbitGPT(ctx, product.PlanType); lowCC != "" {
 			product.PaymentRegion = lowCC
 			order.PaymentRegion = lowCC
 			if lowUSD > 0 {
 				product.RequiredCardBalance = fmt.Sprintf("%.2f", lowUSD+0.5)
 			}
-			_ = s.db.WithContext(ctx).Model(&order).Update("payment_region", lowCC).Error
 		}
+		_ = s.db.WithContext(ctx).Model(&order).Update("payment_region", order.PaymentRegion).Error
 	}
 
 	// Step 3: Allocate card_id (sticky renewal / pool / auto-recharge / createCard)
@@ -312,10 +317,14 @@ func (s *RedeemService) submitOrbitWithAllocatedCard(ctx context.Context, produc
 	order.CardRechargedAmount = rechargedAmt
 
 	// Step 4: Submit subscription request to Orbitcard
+	safeRegion := strings.TrimSpace(product.PaymentRegion)
+	if strings.EqualFold(safeRegion, "AUTO") {
+		safeRegion = ""
+	}
 	subReq := orbitcard.CreateSubscriptionRequest{
 		ClientOrderNo:     order.ClientOrderNo,
 		PlanType:          product.PlanType,
-		PaymentRegion:     product.PaymentRegion,
+		PaymentRegion:     safeRegion,
 		SeatConfiguration: product.SeatConfiguration,
 		CardID:            cardID,
 		SessionJSON:       rawSession,
@@ -393,6 +402,10 @@ func (s *RedeemService) submitOrbitWithAllocatedCard(ctx context.Context, produc
 		case 59001, 59002, 59004, 59005, 59007, 59008, 59013, 59015, 59016, 59027, 30002:
 			isRejected = true
 		}
+		// HTTP 400 / 422 business validation errors are deterministic pre-submission rejections unless explicitly marked unknown
+		if (apiErr.HTTPStatus == 400 || apiErr.HTTPStatus == 422) && (reqErr == nil || reqErr.SubmissionOutcome != "unknown") {
+			isRejected = true
+		}
 		if apiErr.Code == 59005 && reqErr != nil {
 			// Mark card appropriately in pool if frozen or deleting
 			if reqErr.Code == "relay_card_risk_frozen" || reqErr.Code == "relay_card_inactive" {
@@ -416,11 +429,15 @@ func (s *RedeemService) submitOrbitWithAllocatedCard(ctx context.Context, produc
 	// Unknown outcome / timeout / 59018: NEVER release CDK or create a second order!
 	// Persist task_no if returned and keep CDK locked while worker reconciles.
 	nextPoll := time.Now().UTC().Add(5 * time.Second)
+	unknownMsg := "上游响应超时或待确认，系统正在自动核对订单状态，请勿重复提交"
+	if errMsg != "" && errMsg != "订阅提交结果待确认，系统正在自动对账" {
+		unknownMsg = fmt.Sprintf("上游待核对 (%s)：%s", errCode, errMsg)
+	}
 	updates := map[string]any{
 		"status":             "reconciling",
 		"submission_outcome": "unknown",
 		"error_code":         errCode,
-		"error_message":      "上游响应超时或待确认，系统正在自动核对订单状态，请勿重复提交",
+		"error_message":      truncate(unknownMsg, 240),
 		"next_poll_at":       &nextPoll,
 	}
 	if summary != nil && summary.TaskNo != "" {

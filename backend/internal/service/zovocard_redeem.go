@@ -31,7 +31,13 @@ func normalizeZovoProduct(serviceCode string) string {
 
 func defaultZovoRegionCurrency(zovoProduct, region, currency string) (string, string) {
 	r := strings.ToUpper(strings.TrimSpace(region))
+	if r == "AUTO" {
+		r = ""
+	}
 	c := strings.ToUpper(strings.TrimSpace(currency))
+	if c == "AUTO" {
+		c = ""
+	}
 	switch zovoProduct {
 	case "gpt":
 		if r == "" {

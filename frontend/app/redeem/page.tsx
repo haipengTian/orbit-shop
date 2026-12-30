@@ -853,7 +853,9 @@ function RedeemConsoleInner() {
                           type="button"
                           whileTap={{ scale: 0.97 }}
                           onClick={() => setSelectedProductId(p.product_id)}
-                          className={`relative min-h-[58px] rounded-xl border px-3 py-2 flex flex-col items-center justify-center font-bold text-base tracking-tight transition-colors cursor-pointer overflow-hidden ${
+                          className={`relative min-h-[58px] rounded-xl border px-3 pr-7 py-2 flex flex-col items-center justify-center font-bold tracking-tight transition-colors cursor-pointer overflow-hidden ${
+                            (p.plan_badge || "").length > 9 ? "text-xs sm:text-[13px]" : "text-base"
+                          } ${
                             isSelected
                               ? "border-amber-400/80 text-[#ffe4c2]"
                               : "bg-[#1a1714] border-white/10 text-zinc-300 hover:border-amber-500/40 hover:text-amber-100"
