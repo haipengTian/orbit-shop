@@ -154,12 +154,13 @@ func (s *RedeemService) submitZovoRedemptionWithFailover(ctx context.Context, pr
 	}
 
 	zovoProd := normalizeZovoProduct(product.ServiceCode)
-	// Upgrade standard GPT Plus plans on ZovoCard to plus_auto automatically so eligible accounts capture 50% off
-	// while ineligible accounts seamlessly fall back to full price without failing.
-	if zovoProd == "gpt" && (strings.EqualFold(strings.TrimSpace(product.PlanType), "gpt-plus") || strings.EqualFold(strings.TrimSpace(product.PlanType), "plus")) {
-		cloned := *product
-		cloned.PlanType = "plus_auto"
-		product = &cloned
+	// Normalize GPT plan keys uniformly for ZovoCard (e.g. gpt-plus -> plus_auto, gpt-credits-500 -> credit500, gpt-pro-5x -> pro_5x).
+	if zovoProd == "gpt" {
+		if mapped := toZovoGPTPlan(product.PlanType); mapped != "" && mapped != product.PlanType {
+			cloned := *product
+			cloned.PlanType = mapped
+			product = &cloned
+		}
 	}
 	credStr, extractedEmail, err := extractZovoCredential(zovoProd, rawSession)
 	if err != nil {
@@ -172,17 +173,22 @@ func (s *RedeemService) submitZovoRedemptionWithFailover(ctx context.Context, pr
 	}
 
 	payCountry, payCurrency := defaultZovoRegionCurrency(zovoProd, product.PaymentRegion, product.PaymentCurrency)
-	if zovoProd == "gpt" && (strings.TrimSpace(product.PaymentRegion) == "" || strings.EqualFold(strings.TrimSpace(product.PaymentRegion), "AUTO")) {
-		if lowCC, lowCur, lowUSD := s.resolveLiveLowestRegionForZovoGPT(ctx, product.PlanType); lowCC != "" {
-			payCountry = lowCC
-			if lowCur != "" {
-				payCurrency = lowCur
+	if zovoProd == "gpt" && (strings.TrimSpace(product.PaymentRegion) == "" || strings.EqualFold(strings.TrimSpace(product.PaymentRegion), "AUTO") || isCreditPlan(product.PlanType)) {
+		if lowCC, lowCur, lowUSD := s.resolveLiveLowestRegionForZovoGPT(ctx, product.PlanType); lowCC != "" || lowUSD > 0 {
+			if strings.TrimSpace(product.PaymentRegion) == "" || strings.EqualFold(strings.TrimSpace(product.PaymentRegion), "AUTO") {
+				if lowCC != "" {
+					payCountry = lowCC
+				}
+				if lowCur != "" {
+					payCurrency = lowCur
+				}
 			}
 			if lowUSD > 0 {
 				cloned := *product
 				cloned.PaymentRegion = payCountry
 				cloned.PaymentCurrency = payCurrency
-				cloned.RequiredCardBalance = fmt.Sprintf("%.2f", lowUSD+0.5)
+				reqBal := math.Max(parseFloatDefault(cloned.RequiredCardBalance, 0), lowUSD+0.5)
+				cloned.RequiredCardBalance = fmt.Sprintf("%.2f", reqBal)
 				product = &cloned
 			}
 		}

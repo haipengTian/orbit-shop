@@ -47,6 +47,23 @@ func isGPTServiceCode(serviceCode string) bool {
 	return s == "" || s == "chatgpt" || s == "gpt"
 }
 
+func isDigitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isCreditPlan(planType string) bool {
+	s := strings.ToLower(strings.TrimSpace(planType))
+	return strings.HasPrefix(s, "credit") || strings.HasPrefix(s, "gpt-credit")
+}
+
 func toOrbitGPTPlan(planType string) string {
 	s := strings.ToLower(strings.TrimSpace(planType))
 	switch s {
@@ -64,6 +81,19 @@ func toOrbitGPTPlan(planType string) string {
 		// Orbitcard does not have strict half-price mode
 		return ""
 	default:
+		if strings.HasPrefix(s, "gpt-credits-") {
+			return s
+		}
+		if strings.HasPrefix(s, "gpt-credit-") {
+			if n := strings.TrimPrefix(s, "gpt-credit-"); isDigitsOnly(n) {
+				return "gpt-credits-" + n
+			}
+		}
+		if strings.HasPrefix(s, "credit") {
+			if n := strings.TrimPrefix(s, "credit"); isDigitsOnly(n) {
+				return "gpt-credits-" + n
+			}
+		}
 		return planType
 	}
 }
@@ -86,6 +116,19 @@ func toZovoGPTPlan(planType string) string {
 	case "gpt-go", "go":
 		return "go"
 	default:
+		if strings.HasPrefix(s, "gpt-credits-") {
+			if n := strings.TrimPrefix(s, "gpt-credits-"); isDigitsOnly(n) {
+				return "credit" + n
+			}
+		}
+		if strings.HasPrefix(s, "gpt-credit-") {
+			if n := strings.TrimPrefix(s, "gpt-credit-"); isDigitsOnly(n) {
+				return "credit" + n
+			}
+		}
+		if strings.HasPrefix(s, "credit") {
+			return s
+		}
 		return planType
 	}
 }
@@ -238,13 +281,14 @@ func (s *RedeemService) evaluateOrbitCandidate(ctx context.Context, product *mod
 	cand.PlanKey = planKey
 
 	var (
-		bal        *orbitcard.AccountBalance
-		balErr     error
-		prods      *orbitcard.ProductCodeList
-		plans      *orbitcard.SubscriptionPlansData
-		regData    *orbitcard.PaymentRegionsData
-		pricingRaw json.RawMessage
-		wg         sync.WaitGroup
+		bal           *orbitcard.AccountBalance
+		balErr        error
+		prods         *orbitcard.ProductCodeList
+		plans         *orbitcard.SubscriptionPlansData
+		regData       *orbitcard.PaymentRegionsData
+		pricingRaw    json.RawMessage
+		zovoDirectRaw json.RawMessage
+		wg            sync.WaitGroup
 	)
 	pricingPlanKey := toZovoGPTPlan(product.PlanType)
 	if pricingPlanKey == "plus_auto" || pricingPlanKey == "plus_half" {
@@ -267,7 +311,11 @@ func (s *RedeemService) evaluateOrbitCandidate(ctx context.Context, product *mod
 		defer wg.Done()
 		regData, _ = s.orbit.GetSubscriptionPaymentRegions(ctx, planKey)
 		if s.zovo != nil && s.zovo.IsConfigured() {
-			pricingRaw, _ = s.zovo.GetGPTPricing(ctx, pricingPlanKey, "", "lowest")
+			if isCreditPlan(planKey) {
+				zovoDirectRaw, _ = s.zovo.GetDirectPlans(ctx, "gpt")
+			} else {
+				pricingRaw, _ = s.zovo.GetGPTPricing(ctx, pricingPlanKey, "", "lowest")
+			}
 		}
 	}()
 	wg.Wait()
@@ -380,19 +428,36 @@ func (s *RedeemService) evaluateOrbitCandidate(ctx context.Context, product *mod
 	if cand.Region == "" {
 		cand.Region = defaultOrbitRegion
 	}
+	if cand.PlanPriceUSD <= 0 && len(zovoDirectRaw) > 0 {
+		if estUSD, estCur := estimateRegistryPlanUSD(ctx, s.zovo, zovoDirectRaw, pricingPlanKey); estUSD > 0 {
+			cand.PlanPriceUSD = round2(estUSD)
+			if cand.Currency == "" && estCur != "" {
+				cand.Currency = estCur
+			}
+			if cand.Region == "" && estCur == "PHP" {
+				cand.Region = "PH"
+			}
+		}
+	}
 	if orbitBinPriceUSD > 0 && (cand.PlanPriceUSD <= 0 || orbitBinPriceUSD < cand.PlanPriceUSD) {
 		cand.PlanPriceUSD = orbitBinPriceUSD
 	}
 
-	requiredBal := cand.PlanPriceUSD
-	if cfgReq := parseFloatDefault(product.RequiredCardBalance, 0); cfgReq > 0 && requiredBal <= 0 {
-		requiredBal = cfgReq
-	}
-	if requiredBal <= 0 {
-		requiredBal = defaultGPTRequiredUSD(planKey)
-	}
+	cfgReq := parseFloatDefault(product.RequiredCardBalance, 0)
 	if cand.PlanPriceUSD <= 0 {
-		cand.PlanPriceUSD = round2(requiredBal)
+		if isCreditPlan(planKey) {
+			// Never let a stale default RequiredCardBalance (e.g. $16.00 from GPT Plus) underestimate Codex credits
+			cand.PlanPriceUSD = round2(math.Max(defaultGPTRequiredUSD(planKey), cfgReq))
+		} else if cfgReq > 0 {
+			cand.PlanPriceUSD = round2(cfgReq)
+		} else {
+			cand.PlanPriceUSD = round2(defaultGPTRequiredUSD(planKey))
+		}
+	}
+	requiredBal := math.Max(cand.PlanPriceUSD, cfgReq)
+	if isCreditPlan(planKey) {
+		// Foreign-currency Codex credits (PHP -> USD) need a small FX buffer to avoid card decline
+		requiredBal = math.Max(requiredBal, cand.PlanPriceUSD+0.5)
 	}
 
 	maxUses := float64(maxInt(1, product.CardMaxUsage))
@@ -585,6 +650,19 @@ func (s *RedeemService) evaluateZovoCandidate(ctx context.Context, product *mode
 			cand.Currency = bestCurrency
 		}
 	}
+	// For plans absent from /pricing/gpt (e.g. Codex credits credit250..credit25000),
+	// derive live USD cost from /gpt-direct/plans registry checkout_amount_minor + live FX rate.
+	if cand.PlanPriceUSD <= 0 && len(directRaw) > 0 {
+		if estUSD, estCur := estimateRegistryPlanUSD(ctx, s.zovo, directRaw, planKey); estUSD > 0 {
+			cand.PlanPriceUSD = round2(estUSD)
+			if estCur != "" {
+				cand.Currency = estCur
+			}
+			if cand.Region == "" && estCur == "PHP" {
+				cand.Region = "PH"
+			}
+		}
+	}
 	if cand.Region == "" {
 		cand.Region, cand.Currency = defaultZovoRegionCurrency("gpt", product.PaymentRegion, product.PaymentCurrency)
 	}
@@ -639,7 +717,14 @@ func (s *RedeemService) evaluateZovoCandidate(ctx context.Context, product *mode
 
 	requiredBal := cand.PlanPriceUSD
 	if requiredBal <= 0 {
-		requiredBal = parseFloatDefault(product.RequiredCardBalance, defaultGPTRequiredUSD(planKey))
+		cfgReq := parseFloatDefault(product.RequiredCardBalance, 0)
+		if isCreditPlan(planKey) {
+			requiredBal = math.Max(defaultGPTRequiredUSD(planKey), cfgReq)
+		} else if cfgReq > 0 {
+			requiredBal = cfgReq
+		} else {
+			requiredBal = defaultGPTRequiredUSD(planKey)
+		}
 		cand.PlanPriceUSD = round2(requiredBal)
 	}
 	// Add $0.50 small FX buffer for ZovoCard foreign-currency settlement check
@@ -716,13 +801,21 @@ func buildRoutedProduct(base model.Product, cand UpstreamCandidate) model.Produc
 	if cand.Provider == "zovocard" {
 		routed.ServiceCode = "gpt"
 		if cand.PlanPriceUSD > 0 {
-			routed.RequiredCardBalance = fmt.Sprintf("%.2f", cand.PlanPriceUSD+0.5)
-			if parseFloatDefault(routed.InitialCardAmount, 0) < cand.PlanPriceUSD+1 {
-				routed.InitialCardAmount = fmt.Sprintf("%.2f", math.Ceil(cand.PlanPriceUSD+2))
+			reqBal := math.Max(parseFloatDefault(routed.RequiredCardBalance, 0), cand.PlanPriceUSD+0.5)
+			routed.RequiredCardBalance = fmt.Sprintf("%.2f", reqBal)
+			if parseFloatDefault(routed.InitialCardAmount, 0) < reqBal+1 {
+				routed.InitialCardAmount = fmt.Sprintf("%.2f", math.Ceil(reqBal+1.5))
 			}
 		}
 	} else {
 		routed.ServiceCode = "chatgpt"
+		if cand.PlanPriceUSD > 0 {
+			reqBal := math.Max(parseFloatDefault(routed.RequiredCardBalance, 0), cand.PlanPriceUSD+0.5)
+			routed.RequiredCardBalance = fmt.Sprintf("%.2f", reqBal)
+			if parseFloatDefault(routed.InitialCardAmount, 0) < reqBal+1 {
+				routed.InitialCardAmount = fmt.Sprintf("%.2f", math.Ceil(reqBal+1.5))
+			}
+		}
 	}
 	return routed
 }
@@ -747,7 +840,7 @@ func matchOrbitGPTPrice(gp orbitcard.GPTPlanPrice, orbitPlanKey string) bool {
 }
 
 func defaultGPTRequiredUSD(planKey string) float64 {
-	switch strings.ToLower(planKey) {
+	switch strings.ToLower(strings.TrimSpace(planKey)) {
 	case "go", "gpt-go":
 		return 5.0
 	case "plus_half":
@@ -760,9 +853,133 @@ func defaultGPTRequiredUSD(planKey string) float64 {
 		return 145.0
 	case "pro_50x", "gpt-pro-50x":
 		return 430.0
+	case "credit250", "gpt-credits-250":
+		return 9.5
+	case "credit500", "gpt-credits-500":
+		return 18.5
+	case "credit1000", "gpt-credits-1000":
+		return 36.5
+	case "credit2500", "gpt-credits-2500":
+		return 91.0
+	case "credit5000", "gpt-credits-5000":
+		return 182.0
+	case "credit25000", "gpt-credits-25000":
+		return 910.0
 	default:
 		return 20.0
 	}
+}
+
+func currencyMinorDivisor(currency string) float64 {
+	switch strings.ToUpper(strings.TrimSpace(currency)) {
+	case "JPY", "CLP", "KRW", "VND", "IDR":
+		return 1.0
+	default:
+		return 100.0
+	}
+}
+
+// extractRegistryCheckoutAmount reads the local checkout amount (major units) and currency for a plan from ZovoCard /gpt-direct/plans.
+func extractRegistryCheckoutAmount(directRaw json.RawMessage, planKey string) (float64, string) {
+	if len(directRaw) == 0 || planKey == "" {
+		return 0, ""
+	}
+	var dp struct {
+		Plans map[string]struct {
+			Currency            string `json:"currency"`
+			ExpectedAmountMinor int64  `json:"expectedAmountMinor"`
+		} `json:"plans"`
+		Registry []struct {
+			Key                 string `json:"key"`
+			CheckoutCurrency    string `json:"checkout_currency"`
+			CheckoutAmountMinor int64  `json:"checkout_amount_minor"`
+		} `json:"registry"`
+	}
+	if json.Unmarshal(directRaw, &dp) != nil {
+		return 0, ""
+	}
+	for _, r := range dp.Registry {
+		if strings.EqualFold(r.Key, planKey) && r.CheckoutAmountMinor > 0 {
+			cur := strings.ToUpper(strings.TrimSpace(r.CheckoutCurrency))
+			if cur == "" {
+				cur = "PHP"
+			}
+			return float64(r.CheckoutAmountMinor) / currencyMinorDivisor(cur), cur
+		}
+	}
+	if pl, ok := dp.Plans[planKey]; ok && pl.ExpectedAmountMinor > 0 {
+		cur := strings.ToUpper(strings.TrimSpace(pl.Currency))
+		if cur == "" {
+			cur = "PHP"
+		}
+		return float64(pl.ExpectedAmountMinor) / currencyMinorDivisor(cur), cur
+	}
+	return 0, ""
+}
+
+// fetchLiveUnitsPerUSD fetches cached live FX units-per-USD for a currency via ZovoCard's FX endpoints.
+func fetchLiveUnitsPerUSD(ctx context.Context, zovo *zovocard.Client, currency string) float64 {
+	cur := strings.ToUpper(strings.TrimSpace(currency))
+	if cur == "" || cur == "USD" {
+		return 1.0
+	}
+	if zovo != nil && zovo.IsConfigured() {
+		if raw, err := zovo.GetFXRates(ctx, cur); err == nil && len(raw) > 0 {
+			var ref struct {
+				Rates []struct {
+					Currency    string  `json:"currency"`
+					UnitsPerUSD float64 `json:"units_per_usd"`
+				} `json:"rates"`
+			}
+			if json.Unmarshal(raw, &ref) == nil {
+				for _, r := range ref.Rates {
+					if strings.EqualFold(r.Currency, cur) && r.UnitsPerUSD > 0 {
+						return r.UnitsPerUSD
+					}
+				}
+			}
+		}
+		if raw, err := zovo.GetFXIntraday(ctx, cur); err == nil && len(raw) > 0 {
+			var intra struct {
+				Selected *struct {
+					Currency           string  `json:"currency"`
+					CurrentUnitsPerUSD float64 `json:"current_units_per_usd"`
+				} `json:"selected"`
+				Ranking []struct {
+					Currency           string  `json:"currency"`
+					CurrentUnitsPerUSD float64 `json:"current_units_per_usd"`
+				} `json:"ranking"`
+			}
+			if json.Unmarshal(raw, &intra) == nil {
+				if intra.Selected != nil && strings.EqualFold(intra.Selected.Currency, cur) && intra.Selected.CurrentUnitsPerUSD > 0 {
+					return intra.Selected.CurrentUnitsPerUSD
+				}
+				for _, r := range intra.Ranking {
+					if strings.EqualFold(r.Currency, cur) && r.CurrentUnitsPerUSD > 0 {
+						return r.CurrentUnitsPerUSD
+					}
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// estimateRegistryPlanUSD converts a plan's registry checkout amount into an estimated virtual-card USD settlement cost.
+// Includes a 1.5% realistic cross-border card FX spread for non-USD billing currencies (e.g. PHP -> USD).
+func estimateRegistryPlanUSD(ctx context.Context, zovo *zovocard.Client, directRaw json.RawMessage, planKey string) (float64, string) {
+	major, cur := extractRegistryCheckoutAmount(directRaw, planKey)
+	if major <= 0 {
+		return 0, cur
+	}
+	if cur == "USD" {
+		return round2(major), cur
+	}
+	unitsPerUSD := fetchLiveUnitsPerUSD(ctx, zovo, cur)
+	if unitsPerUSD <= 0 {
+		return 0, cur
+	}
+	return round2((major / unitsPerUSD) * 1.015), cur
 }
 
 func pickLowestPricingForRegions(pricingRaw json.RawMessage, pricingPlanKey string, allowedRegions map[string]string) (float64, string, string) {
@@ -842,11 +1059,23 @@ func (s *RedeemService) resolveLiveLowestRegionForZovoGPT(ctx context.Context, p
 		}
 	}
 	usd, cc, cur := pickLowestPricingForRegions(pricingRaw, pricingPlanKey, supported)
+	if usd <= 0 && len(directRaw) > 0 {
+		if estUSD, estCur := estimateRegistryPlanUSD(lookupCtx, s.zovo, directRaw, planKey); estUSD > 0 {
+			usd = estUSD
+			if cur == "" {
+				cur = estCur
+			}
+			if cc == "" && estCur == "PHP" {
+				cc = "PH"
+			}
+		}
+	}
 	return cc, cur, usd
 }
 
 // resolveLiveLowestRegionForOrbitGPT picks the cheapest supported Orbitcard GPT payment region in real time.
-// If global pricing has no entry for this plan (e.g. gpt-credits-500), falls back to Orbitcard's own default region.
+// If global pricing has no entry for this plan (e.g. gpt-credits-500), falls back to Orbitcard's own default region
+// and estimates live USD cost from ZovoCard's direct plans registry + FX when configured.
 func (s *RedeemService) resolveLiveLowestRegionForOrbitGPT(ctx context.Context, planType string) (string, float64) {
 	if s.orbit == nil || !s.orbit.IsConfigured() {
 		return "", 0
@@ -874,11 +1103,22 @@ func (s *RedeemService) resolveLiveLowestRegionForOrbitGPT(ctx context.Context, 
 		}
 	}
 	if s.zovo != nil && s.zovo.IsConfigured() {
-		if pricingRaw, err := s.zovo.GetGPTPricing(lookupCtx, pricingPlanKey, "", "lowest"); err == nil && len(pricingRaw) > 0 {
-			if usd, cc, _ := pickLowestPricingForRegions(pricingRaw, pricingPlanKey, supported); cc != "" {
-				return cc, usd
+		if !isCreditPlan(orbitPlan) {
+			if pricingRaw, err := s.zovo.GetGPTPricing(lookupCtx, pricingPlanKey, "", "lowest"); err == nil && len(pricingRaw) > 0 {
+				if usd, cc, _ := pickLowestPricingForRegions(pricingRaw, pricingPlanKey, supported); cc != "" {
+					return cc, usd
+				}
+			}
+		} else {
+			if directRaw, err := s.zovo.GetDirectPlans(lookupCtx, "gpt"); err == nil && len(directRaw) > 0 {
+				if estUSD, _ := estimateRegistryPlanUSD(lookupCtx, s.zovo, directRaw, pricingPlanKey); estUSD > 0 {
+					return defaultOrbitRegion, estUSD
+				}
 			}
 		}
+	}
+	if isCreditPlan(orbitPlan) {
+		return defaultOrbitRegion, defaultGPTRequiredUSD(orbitPlan)
 	}
 	return defaultOrbitRegion, 0
 }

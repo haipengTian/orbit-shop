@@ -261,12 +261,17 @@ func (s *RedeemService) SubmitRedemption(ctx context.Context, in SubmitRedeemInp
 		product.PaymentRegion = ""
 		order.PaymentRegion = ""
 	}
-	if isGPTServiceCode(product.ServiceCode) && strings.TrimSpace(product.PaymentRegion) == "" {
-		if lowCC, lowUSD := s.resolveLiveLowestRegionForOrbitGPT(ctx, product.PlanType); lowCC != "" {
-			product.PaymentRegion = lowCC
-			order.PaymentRegion = lowCC
+	if isGPTServiceCode(product.ServiceCode) && (strings.TrimSpace(product.PaymentRegion) == "" || isCreditPlan(product.PlanType)) {
+		if lowCC, lowUSD := s.resolveLiveLowestRegionForOrbitGPT(ctx, product.PlanType); lowCC != "" || lowUSD > 0 {
+			if strings.TrimSpace(product.PaymentRegion) == "" && lowCC != "" {
+				product.PaymentRegion = lowCC
+				order.PaymentRegion = lowCC
+			}
 			if lowUSD > 0 {
-				product.RequiredCardBalance = fmt.Sprintf("%.2f", lowUSD+0.5)
+				existing := parseFloatDefault(product.RequiredCardBalance, 0)
+				if lowUSD+0.5 > existing {
+					product.RequiredCardBalance = fmt.Sprintf("%.2f", lowUSD+0.5)
+				}
 			}
 		}
 		_ = s.db.WithContext(ctx).Model(&order).Update("payment_region", order.PaymentRegion).Error
@@ -321,9 +326,15 @@ func (s *RedeemService) submitOrbitWithAllocatedCard(ctx context.Context, produc
 	if strings.EqualFold(safeRegion, "AUTO") {
 		safeRegion = ""
 	}
+	orbitPlanType := product.PlanType
+	if isGPTServiceCode(product.ServiceCode) {
+		if mapped := toOrbitGPTPlan(orbitPlanType); mapped != "" {
+			orbitPlanType = mapped
+		}
+	}
 	subReq := orbitcard.CreateSubscriptionRequest{
 		ClientOrderNo:     order.ClientOrderNo,
-		PlanType:          product.PlanType,
+		PlanType:          orbitPlanType,
 		PaymentRegion:     safeRegion,
 		SeatConfiguration: product.SeatConfiguration,
 		CardID:            cardID,

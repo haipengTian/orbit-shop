@@ -1030,3 +1030,108 @@ func TestPromoEligibilityAndHalfPriceAutoRouteBoost(t *testing.T) {
 		t.Fatalf("with half-price session expected zovocard plus_auto winner, got %+v", withSess)
 	}
 }
+
+func TestCodexCreditsDualChannelMappingAndLivePricing(t *testing.T) {
+	if got := toZovoGPTPlan("gpt-credits-500"); got != "credit500" {
+		t.Fatalf("expected gpt-credits-500 -> credit500, got %q", got)
+	}
+	if got := toOrbitGPTPlan("credit500"); got != "gpt-credits-500" {
+		t.Fatalf("expected credit500 -> gpt-credits-500, got %q", got)
+	}
+	if got := toZovoGPTPlan("gpt-credits-25000"); got != "credit25000" {
+		t.Fatalf("expected gpt-credits-25000 -> credit25000, got %q", got)
+	}
+
+	mockOrbit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/open/v1/getAccountBalance":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"available_balance":"50.00"}}`))
+		case "/api/open/v1/getProductCode":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"list":[{"product_code":"OC446619","open_card_fee":"2.00","min_initial_amount":"10.00","gpt_plan_prices":[]}]}}`))
+		case "/api/open/v1/getSubscriptionPlans":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"enabled":true,"plans":[{"type":"gpt-credits-500","service_fee":"0.15"}]}}`))
+		case "/api/open/v1/getSubscriptionPaymentRegions":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"plan_type":"gpt-credits-500","payment_regions":[{"code":"PH","default":true}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockOrbit.Close()
+
+	// ZovoCard lists credit500 at PHP 1130.00 (113000 minor) and FX PHP/USD = 65.0 -> 1130/65 * 1.015 = $17.65
+	mockZovo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/balance":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"balance":90.0,"spendable_balance":90.0}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/products":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":[{"product_code":"XL537872","open_fee":1.5,"recharge_fee":0,"min_amount":10}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/gpt-direct/plans":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"registry":[{"key":"credit500","checkout_currency":"PHP","checkout_amount_minor":113000,"service_fee_usd_minor":15,"purchasable":true}],"payment_regions":[{"country":"PH","currency":"PHP"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/pricing/gpt":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"prices":[]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/fx/rates":
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"rates":[{"currency":"PHP","units_per_usd":65.0}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockZovo.Close()
+
+	cfg := &config.Config{
+		AppEnv:            "development",
+		DBDriver:          "sqlite",
+		DBDSN:             ":memory:",
+		MasterKey:         "test-master-key-1234567890",
+		AdminInitUsername: "admin",
+		AdminInitPassword: "Admin@123456",
+	}
+	db, err := model.InitDB(cfg)
+	if err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	orbitClient, _ := orbitcard.NewClient(orbitcard.Config{
+		BaseURL: mockOrbit.URL, APIKey: "ak_test", APISecret: "sk_test",
+	})
+	zovoClient := zovocard.NewClient(zovocard.StoredConfig{
+		Enabled: true, ActiveEnv: "sandbox", SandboxAPIKey: "sk_sbx",
+	})
+	zovoClient.SetOverrideBaseURL(mockZovo.URL)
+	redeemSvc := NewRedeemService(db, cfg, orbitClient, zovoClient)
+
+	prod := &model.Product{
+		UpstreamProvider:    "auto",
+		ServiceCode:         "chatgpt",
+		PlanType:            "gpt-credits-500",
+		PaymentRegion:       "AUTO",
+		RequiredCardBalance: "16.00", // stale default from GPT Plus!
+		CardMode:            "pool_or_create",
+		CardMaxUsage:        3,
+		AutoRechargeCard:    true,
+		MinRechargeAmount:   "10.00",
+	}
+
+	decision := redeemSvc.EvaluateAutoRoute(context.Background(), prod)
+	// Both channels must now be eligible, region must resolve to PH (never AUTO), and plan price must reflect ~$17.65 instead of stale $16.00!
+	if !decision.Orbit.CanFulfill || !decision.Zovo.CanFulfill {
+		t.Fatalf("expected BOTH Orbitcard and ZovoCard eligible for gpt-credits-500, got %+v", decision)
+	}
+	if decision.Orbit.Region != "PH" || decision.Zovo.Region != "PH" {
+		t.Fatalf("expected resolved region PH (never AUTO), got orbit=%q zovo=%q", decision.Orbit.Region, decision.Zovo.Region)
+	}
+	if decision.Zovo.PlanKey != "credit500" || decision.Orbit.PlanKey != "gpt-credits-500" {
+		t.Fatalf("unexpected mapped plan keys: orbit=%q zovo=%q", decision.Orbit.PlanKey, decision.Zovo.PlanKey)
+	}
+	if decision.Orbit.PlanPriceUSD < 17.5 || decision.Zovo.PlanPriceUSD < 17.5 {
+		t.Fatalf("expected live PHP->USD credit500 price (~$17.65) overriding stale $16.00, got orbit=$%.2f zovo=$%.2f", decision.Orbit.PlanPriceUSD, decision.Zovo.PlanPriceUSD)
+	}
+	// Zovo ($17.65 + $0.50 + $0.15 = $18.30) beats Orbit ($17.65 + $0.67 + $0.15 = $18.47)
+	if decision.SelectedProvider != "zovocard" {
+		t.Fatalf("expected zovocard lower open-fee winner, got %+v", decision)
+	}
+	routedOrbit := buildRoutedProduct(*prod, decision.Orbit)
+	if parseFloatDefault(routedOrbit.RequiredCardBalance, 0) < 18.0 {
+		t.Fatalf("expected routed orbit required_card_balance raised above $18.00, got %q", routedOrbit.RequiredCardBalance)
+	}
+}
